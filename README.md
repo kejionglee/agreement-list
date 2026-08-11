@@ -197,8 +197,8 @@ The GitHub Actions flow is:
    and authenticates with short-lived Workload Identity Federation credentials.
 4. Cloud Build independently verifies that its built-in `PROJECT_ID` exactly
    equals the reviewed project before it builds, pushes, or deploys anything.
-5. The workflow checks `/api/health`; an unhealthy release restores traffic to
-   the previously ready revision.
+5. Cloud Build checks `/api/health`; an unhealthy release restores traffic to
+   the previously ready revision before reporting failure to GitHub.
 
 All third-party workflow actions are pinned to immutable commit SHAs. Review
 and update those pins deliberately when upgrading the actions.

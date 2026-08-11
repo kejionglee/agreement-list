@@ -1,5 +1,6 @@
 node_modules
 frontend/node_modules
+gha-creds-*.json
 backend/.venv
 backend/__pycache__
 backend/app/__pycache__

@@ -48,6 +48,10 @@ steps:
         gcloud secrets describe "${_APP_SECRET_KEY_SECRET}" --project="${PROJECT_ID}" >/dev/null
         gcloud iam service-accounts describe "${_RUNTIME_SERVICE_ACCOUNT}" \
           --project="${PROJECT_ID}" >/dev/null
+        gcloud run services describe "${_SERVICE}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.latestReadyRevisionName)' \
+          > /workspace/previous_revision 2>/dev/null || true
 
   - name: "node:24.18.1-alpine"
     dir: "frontend"
@@ -100,6 +104,32 @@ steps:
           "$${cloud_sql_args[@]}" \
           --update-env-vars APP_ENV=production \
           --update-secrets "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    id: "verify-and-rollback"
+    entrypoint: "bash"
+    args:
+      - "-ceu"
+      - |
+        url="$$(gcloud run services describe "${_SERVICE}" \
+          --project="${PROJECT_ID}" --region="${_REGION}" \
+          --format='value(status.url)')"
+        if response="$$(curl --fail --silent --show-error \
+          --retry 12 --retry-all-errors --retry-delay 5 \
+          "$${url}/api/health")" && \
+          python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == {"status":"ok","database":"ok"}' \
+            "$${response}"; then
+          echo "Healthy production service: $${url}"
+          exit 0
+        fi
+        previous_revision="$$(cat /workspace/previous_revision)"
+        if [ -n "$${previous_revision}" ]; then
+          echo "Health check failed; restoring traffic to the previous revision."
+          gcloud run services update-traffic "${_SERVICE}" \
+            --project="${PROJECT_ID}" --region="${_REGION}" \
+            --to-revisions="$${previous_revision}=100"
+        fi
+        exit 1
 
 images:
   - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
