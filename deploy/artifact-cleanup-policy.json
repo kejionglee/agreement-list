@@ -1,0 +1,19 @@
+[
+  {
+    "name": "delete-old-agreement-dashboard",
+    "action": {"type": "Delete"},
+    "condition": {
+      "tagState": "any",
+      "olderThan": "30d",
+      "packageNamePrefixes": ["agreement-dashboard"]
+    }
+  },
+  {
+    "name": "keep-latest-10-agreement-dashboard",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {
+      "packageNamePrefixes": ["agreement-dashboard"],
+      "keepCount": 10
+    }
+  }
+]

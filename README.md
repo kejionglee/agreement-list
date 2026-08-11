@@ -257,9 +257,15 @@ but does not need access to database or application secret values.
 
 Cloud Build runs the frontend build and backend test suite before producing an
 image. Images are stored in the reviewed regional repository and tagged with
-Cloud Build's always-available `BUILD_ID`; the reviewed Cloud SQL instance is
-attached during deployment, and existing unrelated runtime environment
-variables/secrets are preserved.
+Cloud Build's always-available `BUILD_ID`. A reviewed Cloud SQL instance is
+attached only when `CLOUD_SQL_INSTANCE` is not `none`; existing unrelated
+runtime environment variables and secrets are preserved.
+
+The repository cleanup policy in
+[`deploy/artifact-cleanup-policy.json`](deploy/artifact-cleanup-policy.json)
+applies only to the `agreement-dashboard` package. It keeps at least the ten
+newest versions and deletes older matching versions only after 30 days, so
+other applications sharing the repository are unaffected.
 
 The deployment preserves the Cloud Run service's existing invoker policy instead
 of changing public/private access on each release. The current service allows
