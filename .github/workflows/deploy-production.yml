@@ -1,0 +1,119 @@
+name: Deploy production
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy reviewed target
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify the dual-controlled production target
+        id: target
+        env:
+          DEPLOY_TARGET_LOCK: ${{ secrets.DEPLOY_TARGET_LOCK }}
+        run: |
+          python scripts/validate_deploy_target.py \
+            --target deploy/production-target.env \
+            --expected-lock "$DEPLOY_TARGET_LOCK" \
+            --github-env "$GITHUB_ENV" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Authenticate to the reviewed GCP project
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ steps.target.outputs.gcp_project_id }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Preflight exact resources
+        run: |
+          test "$(gcloud config get-value project)" = "$GCP_PROJECT_ID"
+          gcloud artifacts repositories describe "$ARTIFACT_REPOSITORY" \
+            --project="$GCP_PROJECT_ID" --location="$GCP_REGION" >/dev/null
+          test "$(gcloud sql instances describe "$CLOUD_SQL_INSTANCE" \
+            --project="$GCP_PROJECT_ID" --format='value(region)')" = "$GCP_REGION"
+          gcloud secrets describe "$DATABASE_URL_SECRET" --project="$GCP_PROJECT_ID" >/dev/null
+          gcloud secrets describe "$APP_SECRET_KEY_SECRET" --project="$GCP_PROJECT_ID" >/dev/null
+          gcloud iam service-accounts describe "$RUNTIME_SERVICE_ACCOUNT" \
+            --project="$GCP_PROJECT_ID" >/dev/null
+
+      - name: Capture rollback revision
+        id: previous
+        run: |
+          revision="$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --format='value(status.latestReadyRevisionName)' 2>/dev/null || true)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Build, push, and deploy
+        id: deploy
+        continue-on-error: true
+        run: |
+          gcloud builds submit . \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --config=cloudbuild.yaml \
+            --substitutions="_EXPECTED_PROJECT_ID=$GCP_PROJECT_ID,_REGION=$GCP_REGION,_SERVICE=$CLOUD_RUN_SERVICE,_ARTIFACT_REPOSITORY=$ARTIFACT_REPOSITORY,_CLOUD_SQL_INSTANCE=$CLOUD_SQL_INSTANCE,_DATABASE_URL_SECRET=$DATABASE_URL_SECRET,_APP_SECRET_KEY_SECRET=$APP_SECRET_KEY_SECRET,_RUNTIME_SERVICE_ACCOUNT=$RUNTIME_SERVICE_ACCOUNT"
+
+      - name: Smoke test deployed revision
+        id: smoke
+        if: steps.deploy.outcome == 'success'
+        continue-on-error: true
+        run: |
+          url="$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --format='value(status.url)')"
+          response="$(curl --fail --silent --show-error \
+            --retry 12 --retry-all-errors --retry-delay 5 \
+            "$url/api/health")"
+          python -c 'import json,sys; data=json.load(sys.stdin); assert data == {"status":"ok","database":"ok"}' <<< "$response"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Roll back unhealthy deployment
+        if: >-
+          steps.deploy.outcome == 'success' &&
+          steps.smoke.outcome == 'failure' &&
+          steps.previous.outputs.revision != ''
+        run: |
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" \
+            --to-revisions="${{ steps.previous.outputs.revision }}=100"
+
+      - name: Publish deployment summary
+        if: steps.deploy.outcome == 'success' && steps.smoke.outcome == 'success'
+        run: |
+          echo "### Production deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Target: \`$GCP_PROJECT_ID/$GCP_REGION/$CLOUD_RUN_SERVICE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Revision source: \`${{ github.event.workflow_run.head_sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- URL: ${{ steps.smoke.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail unsuccessful release
+        if: steps.deploy.outcome != 'success' || steps.smoke.outcome != 'success'
+        run: exit 1

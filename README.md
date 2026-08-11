@@ -126,7 +126,7 @@ Address inputs continue to work as plain text without Google Maps. To enable Pla
 
 ```bash
 export PROJECT_ID=your-gcp-project-id
-export REGION=us-central1
+export REGION=your-gcp-region
 export INSTANCE_NAME=agreement-db
 
 gcloud sql instances create "$INSTANCE_NAME" \
@@ -173,7 +173,56 @@ openssl rand -base64 48 \
 
 Grant the Cloud Run runtime service account access to both secret values before deploying. To add a new value later, use `gcloud secrets versions add SECRET_NAME --data-file=-` instead of recreating the secret.
 
-### Deploy with Cloud Build
+### CI/CD with a locked production target
+
+Production deployment is intentionally disabled until
+[`deploy/production-target.env`](deploy/production-target.env) contains the
+reviewed, non-secret target values. That file is the code-reviewed allowlist for
+the GCP project, region, Cloud Run service, Artifact Registry repository, Cloud
+SQL instance, Secret Manager entries, and runtime service account. A placeholder
+or malformed value stops deployment before authentication or build submission.
+
+The GitHub Actions flow is:
+
+1. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds and audits the
+   frontend, audits Python dependencies, compiles the backend, and runs all
+   regression tests on every pull request and `main` push.
+2. [`.github/workflows/deploy-production.yml`](.github/workflows/deploy-production.yml)
+   runs only after the `main` CI workflow succeeds.
+3. The deployment job enters the protected GitHub `production` environment,
+   validates the reviewed target against a separately administered target lock,
+   and authenticates with short-lived Workload Identity Federation credentials.
+4. Cloud Build independently verifies that its built-in `PROJECT_ID` exactly
+   equals the reviewed project before it builds, pushes, or deploys anything.
+5. The workflow checks `/api/health`; an unhealthy release restores traffic to
+   the previously ready revision.
+
+All third-party workflow actions are pinned to immutable commit SHAs. Review
+and update those pins deliberately when upgrading the actions.
+
+Create a GitHub environment named `production`, restrict it to the `main`
+branch, and configure required reviewers. Add these environment secrets:
+
+- `DEPLOY_TARGET_LOCK`: the SHA-256 fingerprint of every reviewed target value.
+  After replacing all placeholders, generate it with
+  `python scripts/validate_deploy_target.py --target deploy/production-target.env --print-lock`
+  and copy the reported value into the protected environment secret.
+- `GCP_WORKLOAD_IDENTITY_PROVIDER`: the full Workload Identity Provider name.
+- `GCP_DEPLOY_SERVICE_ACCOUNT`: the GitHub deployment service-account email.
+
+Do not create or store a JSON service-account key. Bind the GitHub repository
+and `main` branch to the deployment account through Workload Identity
+Federation. Give that account only permission to submit and inspect Cloud
+Build/Cloud Run releases. Branch protection should require the `CI / Test and
+audit` check and at least one review for changes to the target file, workflows,
+or `cloudbuild.yaml`.
+
+Direct `gcloud builds submit` calls are fail-closed because every deployment
+substitution defaults to `REPLACE_ME`. The GitHub workflow passes all targets
+explicitly with `--project` and `--region`; it never inherits a developer's
+active local gcloud project.
+
+### One-time GCP bootstrap
 
 Enable the required services:
 
@@ -186,7 +235,7 @@ gcloud services enable \
     sqladmin.googleapis.com
 ```
 
-Create the regional Artifact Registry repository once (the build defaults to `agreement-app`):
+Create the regional Artifact Registry repository named in the reviewed target file:
 
 ```bash
 gcloud artifacts repositories create agreement-app \
@@ -195,16 +244,19 @@ gcloud artifacts repositories create agreement-app \
   --description="Agreement Workspace container images"
 ```
 
-Confirm the Cloud Build service account can write to that repository and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Admin`, and `Service Account User` on the runtime identity). The Cloud Run runtime service account needs `Cloud SQL Client` plus Secret Manager access to the two configured secrets.
+Confirm the Cloud Build execution service account can write to the repository
+and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Admin`,
+and `Service Account User` on the reviewed runtime identity). The dedicated
+Cloud Run runtime service account needs `Cloud SQL Client` plus secret-level
+`Secret Manager Secret Accessor` grants for only the two configured secrets.
+The GitHub deployment identity needs permission to submit and inspect builds,
+but does not need access to database or application secret values.
 
-Then submit the build. `_CLOUD_SQL_INSTANCE` defaults to `agreement-db`; override it when the instance has another name:
-
-```bash
-gcloud builds submit --config=cloudbuild.yaml \
-  --substitutions=_CLOUD_SQL_INSTANCE="$INSTANCE_NAME"
-```
-
-The build runs the frontend build and backend test suite before producing an image. Images are stored in regional Artifact Registry and tagged with Cloud Build's always-available `BUILD_ID`; the Cloud SQL instance is attached during deployment, and existing unrelated runtime environment variables/secrets are preserved. Override `_ARTIFACT_REPOSITORY`, `_DATABASE_URL_SECRET`, `_APP_SECRET_KEY_SECRET`, `_CLOUD_SQL_INSTANCE`, or `_VITE_GOOGLE_MAPS_API_KEY` at submission time when needed.
+Cloud Build runs the frontend build and backend test suite before producing an
+image. Images are stored in the reviewed regional repository and tagged with
+Cloud Build's always-available `BUILD_ID`; the reviewed Cloud SQL instance is
+attached during deployment, and existing unrelated runtime environment
+variables/secrets are preserved.
 
 The service intentionally allows unauthenticated network access so users can reach the login screen; agreement APIs still require a valid bearer token. Apply your organisation’s Cloud Run access policy if the entire service should be private.
 

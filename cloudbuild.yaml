@@ -1,15 +1,52 @@
-# Test, build, push, and deploy to Cloud Run.
-# Usage: gcloud builds submit --config=cloudbuild.yaml
+# Test, build, push, and deploy to one explicitly reviewed Cloud Run target.
+# The GitHub workflow supplies every required substitution. Placeholder defaults
+# intentionally make direct/manual submissions fail closed.
 substitutions:
-  _REGION: us-central1
-  _SERVICE: agreement-dashboard
-  _ARTIFACT_REPOSITORY: agreement-app
-  _CLOUD_SQL_INSTANCE: agreement-db
-  _DATABASE_URL_SECRET: agreement-database-url
-  _APP_SECRET_KEY_SECRET: agreement-app-secret
+  _EXPECTED_PROJECT_ID: REPLACE_ME
+  _REGION: REPLACE_ME
+  _SERVICE: REPLACE_ME
+  _ARTIFACT_REPOSITORY: REPLACE_ME
+  _CLOUD_SQL_INSTANCE: REPLACE_ME
+  _DATABASE_URL_SECRET: REPLACE_ME
+  _APP_SECRET_KEY_SECRET: REPLACE_ME
+  _RUNTIME_SERVICE_ACCOUNT: REPLACE_ME
   _VITE_GOOGLE_MAPS_API_KEY: ""
 
 steps:
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    id: "verify-deployment-target"
+    entrypoint: "bash"
+    args:
+      - "-ceu"
+      - |
+        python3 scripts/validate_deploy_target.py \
+          --target deploy/production-target.env \
+          --expect "GCP_PROJECT_ID=${_EXPECTED_PROJECT_ID}" \
+          --expect "GCP_REGION=${_REGION}" \
+          --expect "CLOUD_RUN_SERVICE=${_SERVICE}" \
+          --expect "ARTIFACT_REPOSITORY=${_ARTIFACT_REPOSITORY}" \
+          --expect "CLOUD_SQL_INSTANCE=${_CLOUD_SQL_INSTANCE}" \
+          --expect "DATABASE_URL_SECRET=${_DATABASE_URL_SECRET}" \
+          --expect "APP_SECRET_KEY_SECRET=${_APP_SECRET_KEY_SECRET}" \
+          --expect "RUNTIME_SERVICE_ACCOUNT=${_RUNTIME_SERVICE_ACCOUNT}"
+        for value in \
+          "${_EXPECTED_PROJECT_ID}" "${_REGION}" "${_SERVICE}" \
+          "${_ARTIFACT_REPOSITORY}" "${_CLOUD_SQL_INSTANCE}" \
+          "${_DATABASE_URL_SECRET}" "${_APP_SECRET_KEY_SECRET}" \
+          "${_RUNTIME_SERVICE_ACCOUNT}"; do
+          test -n "$${value}"
+          test "$${value}" != "REPLACE_ME"
+        done
+        test "${PROJECT_ID}" = "${_EXPECTED_PROJECT_ID}"
+        gcloud artifacts repositories describe "${_ARTIFACT_REPOSITORY}" \
+          --project="${PROJECT_ID}" --location="${_REGION}" >/dev/null
+        test "$$(gcloud sql instances describe "${_CLOUD_SQL_INSTANCE}" \
+          --project="${PROJECT_ID}" --format='value(region)')" = "${_REGION}"
+        gcloud secrets describe "${_DATABASE_URL_SECRET}" --project="${PROJECT_ID}" >/dev/null
+        gcloud secrets describe "${_APP_SECRET_KEY_SECRET}" --project="${PROJECT_ID}" >/dev/null
+        gcloud iam service-accounts describe "${_RUNTIME_SERVICE_ACCOUNT}" \
+          --project="${PROJECT_ID}" >/dev/null
+
   - name: "node:24.18.1-alpine"
     dir: "frontend"
     entrypoint: "sh"
@@ -45,12 +82,16 @@ steps:
       - "run"
       - "deploy"
       - "${_SERVICE}"
+      - "--project"
+      - "${PROJECT_ID}"
       - "--image"
       - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
       - "--region"
       - "${_REGION}"
       - "--platform"
       - "managed"
+      - "--service-account"
+      - "${_RUNTIME_SERVICE_ACCOUNT}"
       - "--allow-unauthenticated"
       - "--port"
       - "8080"
