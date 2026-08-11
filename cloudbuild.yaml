@@ -40,8 +40,10 @@ steps:
         test "${PROJECT_ID}" = "${_EXPECTED_PROJECT_ID}"
         gcloud artifacts repositories describe "${_ARTIFACT_REPOSITORY}" \
           --project="${PROJECT_ID}" --location="${_REGION}" >/dev/null
-        test "$$(gcloud sql instances describe "${_CLOUD_SQL_INSTANCE}" \
-          --project="${PROJECT_ID}" --format='value(region)')" = "${_REGION}"
+        if [ "${_CLOUD_SQL_INSTANCE}" != "none" ]; then
+          test "$$(gcloud sql instances describe "${_CLOUD_SQL_INSTANCE}" \
+            --project="${PROJECT_ID}" --format='value(region)')" = "${_REGION}"
+        fi
         gcloud secrets describe "${_DATABASE_URL_SECRET}" --project="${PROJECT_ID}" >/dev/null
         gcloud secrets describe "${_APP_SECRET_KEY_SECRET}" --project="${PROJECT_ID}" >/dev/null
         gcloud iam service-accounts describe "${_RUNTIME_SERVICE_ACCOUNT}" \
@@ -77,30 +79,27 @@ steps:
     args: ["push", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:latest"]
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
-    entrypoint: "gcloud"
+    entrypoint: "bash"
     args:
-      - "run"
-      - "deploy"
-      - "${_SERVICE}"
-      - "--project"
-      - "${PROJECT_ID}"
-      - "--image"
-      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
-      - "--region"
-      - "${_REGION}"
-      - "--platform"
-      - "managed"
-      - "--service-account"
-      - "${_RUNTIME_SERVICE_ACCOUNT}"
-      - "--allow-unauthenticated"
-      - "--port"
-      - "8080"
-      - "--add-cloudsql-instances"
-      - "${PROJECT_ID}:${_REGION}:${_CLOUD_SQL_INSTANCE}"
-      - "--update-env-vars"
-      - "APP_ENV=production"
-      - "--update-secrets"
-      - "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
+      - "-ceu"
+      - |
+        cloud_sql_args=(--clear-cloudsql-instances)
+        if [ "${_CLOUD_SQL_INSTANCE}" != "none" ]; then
+          cloud_sql_args=(
+            --add-cloudsql-instances
+            "${PROJECT_ID}:${_REGION}:${_CLOUD_SQL_INSTANCE}"
+          )
+        fi
+        gcloud run deploy "${_SERVICE}" \
+          --project "${PROJECT_ID}" \
+          --image "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}" \
+          --region "${_REGION}" \
+          --platform managed \
+          --service-account "${_RUNTIME_SERVICE_ACCOUNT}" \
+          --port 8080 \
+          "$${cloud_sql_args[@]}" \
+          --update-env-vars APP_ENV=production \
+          --update-secrets "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
 
 images:
   - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"

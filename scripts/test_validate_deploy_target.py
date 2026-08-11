@@ -60,6 +60,14 @@ class DeployTargetValidationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("target lock mismatch", result.stderr)
 
+    def test_external_database_target_uses_explicit_none(self):
+        external_target = BASE_TARGET.replace(
+            "CLOUD_SQL_INSTANCE=agreement-db",
+            "CLOUD_SQL_INSTANCE=none",
+        )
+        result = self.run_validator(external_target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_wrong_build_substitution_fails_closed(self):
         result = self.run_validator(
             BASE_TARGET,

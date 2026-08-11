@@ -57,8 +57,10 @@ jobs:
           test "$(gcloud config get-value project)" = "$GCP_PROJECT_ID"
           gcloud artifacts repositories describe "$ARTIFACT_REPOSITORY" \
             --project="$GCP_PROJECT_ID" --location="$GCP_REGION" >/dev/null
-          test "$(gcloud sql instances describe "$CLOUD_SQL_INSTANCE" \
-            --project="$GCP_PROJECT_ID" --format='value(region)')" = "$GCP_REGION"
+          if [ "$CLOUD_SQL_INSTANCE" != "none" ]; then
+            test "$(gcloud sql instances describe "$CLOUD_SQL_INSTANCE" \
+              --project="$GCP_PROJECT_ID" --format='value(region)')" = "$GCP_REGION"
+          fi
           gcloud secrets describe "$DATABASE_URL_SECRET" --project="$GCP_PROJECT_ID" >/dev/null
           gcloud secrets describe "$APP_SECRET_KEY_SECRET" --project="$GCP_PROJECT_ID" >/dev/null
           gcloud iam service-accounts describe "$RUNTIME_SERVICE_ACCOUNT" \

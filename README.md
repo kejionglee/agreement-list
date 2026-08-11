@@ -181,6 +181,9 @@ reviewed, non-secret target values. That file is the code-reviewed allowlist for
 the GCP project, region, Cloud Run service, Artifact Registry repository, Cloud
 SQL instance, Secret Manager entries, and runtime service account. A placeholder
 or malformed value stops deployment before authentication or build submission.
+Set `CLOUD_SQL_INSTANCE=none` only when the reviewed `DATABASE_URL` secret points
+to an external PostgreSQL service; this prevents Cloud Build from attaching an
+unrelated Cloud SQL instance.
 
 The GitHub Actions flow is:
 
@@ -245,7 +248,7 @@ gcloud artifacts repositories create agreement-app \
 ```
 
 Confirm the Cloud Build execution service account can write to the repository
-and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Admin`,
+and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Developer`,
 and `Service Account User` on the reviewed runtime identity). The dedicated
 Cloud Run runtime service account needs `Cloud SQL Client` plus secret-level
 `Secret Manager Secret Accessor` grants for only the two configured secrets.
@@ -258,7 +261,11 @@ Cloud Build's always-available `BUILD_ID`; the reviewed Cloud SQL instance is
 attached during deployment, and existing unrelated runtime environment
 variables/secrets are preserved.
 
-The service intentionally allows unauthenticated network access so users can reach the login screen; agreement APIs still require a valid bearer token. Apply your organisation’s Cloud Run access policy if the entire service should be private.
+The deployment preserves the Cloud Run service's existing invoker policy instead
+of changing public/private access on each release. The current service allows
+unauthenticated network access so users can reach the login screen; agreement
+APIs still require a valid bearer token. Apply your organisation's Cloud Run
+access policy separately if the entire service should be private.
 
 ## Database migrations
 
