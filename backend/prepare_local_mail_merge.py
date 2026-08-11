@@ -542,9 +542,14 @@ def _verify_docx(data: bytes) -> list[str]:
     return failures
 
 
-def _scrub_metadata(source: Path, target: Path, privacy_script: Path) -> None:
+def _scrub_metadata(
+    source: Path,
+    target: Path,
+    privacy_script: Path,
+    privacy_python: Path,
+) -> None:
     subprocess.run(
-        [sys.executable, str(privacy_script), str(source), "--out", str(target)],
+        [str(privacy_python), str(privacy_script), str(source), "--out", str(target)],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -553,7 +558,10 @@ def _scrub_metadata(source: Path, target: Path, privacy_script: Path) -> None:
 
 
 def prepare(
-    source_dir: Path, output_dir: Path, privacy_script: Path
+    source_dir: Path,
+    output_dir: Path,
+    privacy_script: Path,
+    privacy_python: Path,
 ) -> tuple[list[PreparedTemplate], dict[str, int]]:
     if not source_dir.is_dir():
         raise SystemExit(f"Source directory does not exist: {source_dir}")
@@ -597,7 +605,12 @@ def prepare(
             intermediate = category_dir / (safe_stem + ".working.docx")
             destination = category_dir / (safe_stem + ".docx")
             intermediate.write_bytes(rewritten)
-            _scrub_metadata(intermediate, destination, privacy_script)
+            _scrub_metadata(
+                intermediate,
+                destination,
+                privacy_script,
+                privacy_python,
+            )
             intermediate.unlink()
             final_data = destination.read_bytes()
             failures = _verify_docx(final_data)
@@ -747,12 +760,14 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--database", type=Path, required=True)
     parser.add_argument("--privacy-script", type=Path, required=True)
+    parser.add_argument("--privacy-python", type=Path, default=Path(sys.executable))
     args = parser.parse_args()
 
     templates, counts = prepare(
         args.source_dir.resolve(),
         args.output_dir.resolve(),
         args.privacy_script.resolve(),
+        args.privacy_python.resolve(),
     )
     load_sqlite(args.database.resolve(), templates)
     print(
