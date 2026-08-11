@@ -83,11 +83,16 @@ _DANGEROUS_RELATIONSHIP_TYPE_FRAGMENTS = (
     "/externalconnection",
     "/customui",
 )
-_REMOVABLE_EXTERNAL_RELATIONSHIP_SUFFIXES = (
+_REMOVABLE_STALE_RELATIONSHIP_SUFFIXES = (
     "/mailmergesource",
     "/attachedtemplate",
     "/externaldata",
     "/externalconnection",
+)
+_STALE_WORD_SETTINGS_ELEMENTS = {"mailMerge", "attachedTemplate"}
+_XML_NAMESPACE_DECLARATION_RE = re.compile(
+    rb"\bxmlns(?::(?P<prefix>[A-Za-z_][A-Za-z0-9_.-]*))?\s*=\s*"
+    rb"(?P<quote>[\"'])(?P<uri>[^\"']+)(?P=quote)"
 )
 _DANGEROUS_PART_SUFFIXES = (
     ".exe", ".dll", ".com", ".bat", ".cmd", ".ps1",
@@ -222,6 +227,58 @@ class TemplateValidationError(ValueError):
     """Raised when an upload is not a safe, usable DOCX template."""
 
 
+def _has_stale_word_settings(root: ElementTree.Element) -> bool:
+    return any(
+        _xml_name(element.tag)[0] in _WORD_NAMESPACES
+        and _xml_name(element.tag)[1] in _STALE_WORD_SETTINGS_ELEMENTS
+        for element in root.iter()
+    )
+
+
+def _strip_stale_word_settings(xml: bytes) -> tuple[bytes, bool]:
+    """Remove native mail-merge configuration without rewriting the XML.
+
+    Word stores database connection strings and data-source relationship IDs
+    inside ``word/settings.xml``. Removing only the relationship leaves a
+    dangling ``w:mailMerge`` block that Word attempts to repair, while also
+    retaining the hidden connection metadata. Byte-preserving removal avoids
+    changing namespace prefixes referenced by ``mc:Ignorable``.
+    """
+    root = _parse_xml(xml, "word/settings.xml")
+    if not _has_stale_word_settings(root):
+        return xml, False
+
+    word_prefixes: set[bytes] = set()
+    for declaration in _XML_NAMESPACE_DECLARATION_RE.finditer(xml):
+        try:
+            uri = declaration.group("uri").decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise TemplateValidationError(
+                "The Word file contains malformed XML in word/settings.xml."
+            ) from exc
+        if uri in _WORD_NAMESPACES:
+            word_prefixes.add(declaration.group("prefix") or b"")
+
+    updated = xml
+    for prefix in word_prefixes:
+        qualifier = prefix + b":" if prefix else b""
+        for local_name in (b"mailMerge", b"attachedTemplate"):
+            qualified_name = re.escape(qualifier + local_name)
+            pattern = re.compile(
+                rb"<" + qualified_name + rb"\b[^>]*(?:/>|>.*?</"
+                + qualified_name + rb"\s*>)",
+                re.DOTALL,
+            )
+            updated = pattern.sub(b"", updated)
+
+    cleaned_root = _parse_xml(updated, "word/settings.xml")
+    if _has_stale_word_settings(cleaned_root):
+        raise TemplateValidationError(
+            "The Word file contains native mail-merge settings that could not be safely removed."
+        )
+    return updated, updated != xml
+
+
 def validate_pdf(data: bytes) -> None:
     """Fail closed: this service does not sanitize executable PDF features."""
     raise TemplateValidationError(
@@ -254,6 +311,10 @@ def sanitize_docx(data: bytes) -> bytes:
                     return data
             for info in infos:
                 payload = input_archive.read(info)
+                normalized = _normalized_package_path(info.filename)
+                if normalized == "word/settings.xml":
+                    payload, settings_changed = _strip_stale_word_settings(payload)
+                    changed = changed or settings_changed
                 if info.filename.endswith(".rels"):
                     if len(payload) > MAX_XML_PART_BYTES or b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():
                         output_archive.writestr(info, payload)
@@ -267,9 +328,7 @@ def sanitize_docx(data: bytes) -> bytes:
                     for relationship in list(root):
                         relationship_type = (relationship.get("Type") or "").strip().casefold()
                         target_mode = (relationship.get("TargetMode") or "").strip().casefold()
-                        if target_mode == "external" and relationship_type.endswith(
-                            _REMOVABLE_EXTERNAL_RELATIONSHIP_SUFFIXES
-                        ):
+                        if relationship_type.endswith(_REMOVABLE_STALE_RELATIONSHIP_SUFFIXES):
                             root.remove(relationship)
                             removed = True
                     if removed:
@@ -676,6 +735,10 @@ def validate_docx(data: bytes) -> None:
                         namespace, local_name = _xml_name(root.tag)
                         if namespace not in _WORD_NAMESPACES or local_name != "document":
                             raise TemplateValidationError("The Word file has an invalid main document part.")
+                    elif normalized == "word/settings.xml" and _has_stale_word_settings(root):
+                        raise TemplateValidationError(
+                            "The Word file contains stale native mail-merge settings."
+                        )
                     if normalized.startswith("word/"):
                         _validate_safe_word_fields(
                             root,

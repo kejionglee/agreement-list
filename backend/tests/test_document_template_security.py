@@ -382,6 +382,62 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
         with self.assertRaises(document_templates.TemplateValidationError):
             document_templates.sanitize_docx(bytes(data))
 
+    def test_sanitizer_removes_native_mail_merge_settings_and_connection_secrets(self):
+        settings = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            f'xmlns:r="{OFFICE_RELATIONSHIPS}">'
+            '<w:zoom w:percent="100"/>'
+            '<w:mailMerge><w:mainDocumentType w:val="formLetters"/>'
+            '<w:connectString w:val="SERVER=db.example;UID=owner;PWD=hidden-secret"/>'
+            '<w:dataSource r:id="rId1"/></w:mailMerge>'
+            '<w:attachedTemplate r:id="rId2"/>'
+            '<w:defaultTabStop w:val="720"/>'
+            '</w:settings>'
+        )
+        settings_relationships = self._relationships(
+            f'<Relationship Id="rId1" Type="{OFFICE_RELATIONSHIPS}/mailMergeSource" '
+            'Target="https://db.example/source" TargetMode="External"/>',
+            f'<Relationship Id="rId2" Type="{OFFICE_RELATIONSHIPS}/attachedTemplate" '
+            'Target="https://files.example/template.dotx" TargetMode="External"/>',
+        )
+        data = self._build_docx(
+            extra_parts={
+                "word/settings.xml": settings,
+                "word/_rels/settings.xml.rels": settings_relationships,
+            },
+        )
+
+        sanitized = document_templates.sanitize_docx(data)
+        document_templates.validate_docx(sanitized)
+
+        with zipfile.ZipFile(io.BytesIO(sanitized)) as archive:
+            cleaned_settings = archive.read("word/settings.xml")
+            cleaned_relationships = archive.read("word/_rels/settings.xml.rels")
+        self.assertNotIn(b"hidden-secret", cleaned_settings)
+        self.assertNotIn(b"mailMerge", cleaned_settings)
+        self.assertNotIn(b"attachedTemplate", cleaned_settings)
+        self.assertIn(b"defaultTabStop", cleaned_settings)
+        self.assertNotIn(b"mailMergeSource", cleaned_relationships)
+        self.assertNotIn(b"attachedTemplate", cleaned_relationships)
+
+    def test_validator_rejects_unstripped_native_mail_merge_settings(self):
+        data = self._build_docx(
+            extra_parts={
+                "word/settings.xml": (
+                    '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:mailMerge><w:connectString w:val="PWD=hidden-secret"/></w:mailMerge>'
+                    '</w:settings>'
+                ),
+            },
+        )
+
+        with self.assertRaisesRegex(
+            document_templates.TemplateValidationError,
+            "stale native mail-merge settings",
+        ):
+            document_templates.validate_docx(data)
+
     def test_upload_masks_cached_native_field_values_before_storage(self):
         data = self._build_docx(
             '<w:p><w:fldSimple w:instr=" MERGEFIELD &quot;Tenant__Address&quot; \\* MERGEFORMAT ">'
