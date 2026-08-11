@@ -61,6 +61,7 @@ _PRINTER_SETTINGS_CONTENT_TYPE = (
 )
 _DANGEROUS_CONTENT_TYPE_FRAGMENTS = (
     "macroenabled",
+    "mailmerge",
     "vbaproject",
     "activex",
     "oleobject",
@@ -82,14 +83,17 @@ _DANGEROUS_RELATIONSHIP_TYPE_FRAGMENTS = (
     "/externaldata",
     "/externalconnection",
     "/customui",
+    "/recipientdata",
 )
 _REMOVABLE_STALE_RELATIONSHIP_SUFFIXES = (
     "/mailmergesource",
     "/attachedtemplate",
     "/externaldata",
     "/externalconnection",
+    "/recipientdata",
 )
 _STALE_WORD_SETTINGS_ELEMENTS = {"mailMerge", "attachedTemplate"}
+_STALE_WORD_PARTS = {"word/recipientdata.xml"}
 _XML_NAMESPACE_DECLARATION_RE = re.compile(
     rb"\bxmlns(?::(?P<prefix>[A-Za-z_][A-Za-z0-9_.-]*))?\s*=\s*"
     rb"(?P<quote>[\"'])(?P<uri>[^\"']+)(?P=quote)"
@@ -279,6 +283,35 @@ def _strip_stale_word_settings(xml: bytes) -> tuple[bytes, bool]:
     return updated, updated != xml
 
 
+def _strip_stale_content_type_overrides(xml: bytes) -> tuple[bytes, bool]:
+    root = _parse_xml(xml, "[Content_Types].xml")
+    changed = False
+    for child in list(root):
+        namespace, local_name = _xml_name(child.tag)
+        if namespace != _CONTENT_TYPES_NAMESPACE or local_name != "Override":
+            continue
+        raw_part_name = child.get("PartName") or ""
+        if not raw_part_name.startswith("/"):
+            continue
+        try:
+            part_name = _normalized_package_path(
+                raw_part_name,
+                allow_leading_slash=True,
+            ).casefold()
+        except TemplateValidationError:
+            continue
+        if part_name in _STALE_WORD_PARTS:
+            root.remove(child)
+            changed = True
+    if not changed:
+        return xml, False
+    ElementTree.register_namespace("", _CONTENT_TYPES_NAMESPACE)
+    return (
+        ElementTree.tostring(root, encoding="utf-8", xml_declaration=True),
+        True,
+    )
+
+
 def validate_pdf(data: bytes) -> None:
     """Fail closed: this service does not sanitize executable PDF features."""
     raise TemplateValidationError(
@@ -312,6 +345,12 @@ def sanitize_docx(data: bytes) -> bytes:
             for info in infos:
                 payload = input_archive.read(info)
                 normalized = _normalized_package_path(info.filename)
+                if normalized.casefold() in _STALE_WORD_PARTS:
+                    changed = True
+                    continue
+                if normalized == "[Content_Types].xml":
+                    payload, content_types_changed = _strip_stale_content_type_overrides(payload)
+                    changed = changed or content_types_changed
                 if normalized == "word/settings.xml":
                     payload, settings_changed = _strip_stale_word_settings(payload)
                     changed = changed or settings_changed
@@ -327,7 +366,6 @@ def sanitize_docx(data: bytes) -> bytes:
                     removed = False
                     for relationship in list(root):
                         relationship_type = (relationship.get("Type") or "").strip().casefold()
-                        target_mode = (relationship.get("TargetMode") or "").strip().casefold()
                         if relationship_type.endswith(_REMOVABLE_STALE_RELATIONSHIP_SUFFIXES):
                             root.remove(relationship)
                             removed = True
@@ -687,6 +725,10 @@ def validate_docx(data: bytes) -> None:
             for info in infos:
                 _validate_archive_member(info)
                 normalized = _normalized_package_path(info.filename)
+                if normalized.casefold() in _STALE_WORD_PARTS:
+                    raise TemplateValidationError(
+                        "The Word file contains stale native mail-merge recipient data."
+                    )
                 if _is_dangerous_part(normalized):
                     raise TemplateValidationError(
                         "The Word file contains an unsafe embedded or executable part."

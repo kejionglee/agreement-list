@@ -400,11 +400,21 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
             'Target="https://db.example/source" TargetMode="External"/>',
             f'<Relationship Id="rId2" Type="{OFFICE_RELATIONSHIPS}/attachedTemplate" '
             'Target="https://files.example/template.dotx" TargetMode="External"/>',
+            f'<Relationship Id="rId3" Type="{OFFICE_RELATIONSHIPS}/recipientData" '
+            'Target="recipientData.xml"/>',
         )
         data = self._build_docx(
             extra_parts={
                 "word/settings.xml": settings,
                 "word/_rels/settings.xml.rels": settings_relationships,
+                "word/recipientData.xml": (
+                    '<wne:recipients xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml">'
+                    '<wne:recipientData><wne:hash wne:val="123"/></wne:recipientData>'
+                    '</wne:recipients>'
+                ),
+            },
+            overrides={
+                "/word/recipientData.xml": "application/vnd.ms-word.mailMergeRecipientData+xml",
             },
         )
 
@@ -414,12 +424,16 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(sanitized)) as archive:
             cleaned_settings = archive.read("word/settings.xml")
             cleaned_relationships = archive.read("word/_rels/settings.xml.rels")
+            cleaned_content_types = archive.read("[Content_Types].xml")
+            self.assertNotIn("word/recipientData.xml", archive.namelist())
         self.assertNotIn(b"hidden-secret", cleaned_settings)
         self.assertNotIn(b"mailMerge", cleaned_settings)
         self.assertNotIn(b"attachedTemplate", cleaned_settings)
         self.assertIn(b"defaultTabStop", cleaned_settings)
         self.assertNotIn(b"mailMergeSource", cleaned_relationships)
         self.assertNotIn(b"attachedTemplate", cleaned_relationships)
+        self.assertNotIn(b"recipientData", cleaned_relationships)
+        self.assertNotIn(b"mailMergeRecipientData", cleaned_content_types)
 
     def test_validator_rejects_unstripped_native_mail_merge_settings(self):
         data = self._build_docx(
