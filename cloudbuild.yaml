@@ -6,6 +6,7 @@ substitutions:
   _REGION: REPLACE_ME
   _SERVICE: REPLACE_ME
   _ARTIFACT_REPOSITORY: REPLACE_ME
+  _BUILD_SOURCE_BUCKET: REPLACE_ME
   _CLOUD_SQL_INSTANCE: REPLACE_ME
   _DATABASE_URL_SECRET: REPLACE_ME
   _APP_SECRET_KEY_SECRET: REPLACE_ME
@@ -25,13 +26,15 @@ steps:
           --expect "GCP_REGION=${_REGION}" \
           --expect "CLOUD_RUN_SERVICE=${_SERVICE}" \
           --expect "ARTIFACT_REPOSITORY=${_ARTIFACT_REPOSITORY}" \
+          --expect "BUILD_SOURCE_BUCKET=${_BUILD_SOURCE_BUCKET}" \
           --expect "CLOUD_SQL_INSTANCE=${_CLOUD_SQL_INSTANCE}" \
           --expect "DATABASE_URL_SECRET=${_DATABASE_URL_SECRET}" \
           --expect "APP_SECRET_KEY_SECRET=${_APP_SECRET_KEY_SECRET}" \
           --expect "RUNTIME_SERVICE_ACCOUNT=${_RUNTIME_SERVICE_ACCOUNT}"
         for value in \
           "${_EXPECTED_PROJECT_ID}" "${_REGION}" "${_SERVICE}" \
-          "${_ARTIFACT_REPOSITORY}" "${_CLOUD_SQL_INSTANCE}" \
+          "${_ARTIFACT_REPOSITORY}" "${_BUILD_SOURCE_BUCKET}" \
+          "${_CLOUD_SQL_INSTANCE}" \
           "${_DATABASE_URL_SECRET}" "${_APP_SECRET_KEY_SECRET}" \
           "${_RUNTIME_SERVICE_ACCOUNT}"; do
           test -n "$${value}"
@@ -40,6 +43,8 @@ steps:
         test "${PROJECT_ID}" = "${_EXPECTED_PROJECT_ID}"
         gcloud artifacts repositories describe "${_ARTIFACT_REPOSITORY}" \
           --project="${PROJECT_ID}" --location="${_REGION}" >/dev/null
+        gcloud storage buckets describe "gs://${_BUILD_SOURCE_BUCKET}" \
+          --project="${PROJECT_ID}" >/dev/null
         if [ "${_CLOUD_SQL_INSTANCE}" != "none" ]; then
           test "$$(gcloud sql instances describe "${_CLOUD_SQL_INSTANCE}" \
             --project="${PROJECT_ID}" --format='value(region)')" = "${_REGION}"

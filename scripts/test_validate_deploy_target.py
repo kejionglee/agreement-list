@@ -14,6 +14,7 @@ GCP_PROJECT_ID=correct-project
 GCP_REGION=asia-southeast1
 CLOUD_RUN_SERVICE=agreement-dashboard
 ARTIFACT_REPOSITORY=agreement-app
+BUILD_SOURCE_BUCKET=correct-project-agreement-build-source
 CLOUD_SQL_INSTANCE=agreement-db
 DATABASE_URL_SECRET=agreement-database-url
 APP_SECRET_KEY_SECRET=agreement-app-secret
@@ -78,7 +79,10 @@ class DeployTargetValidationTests(unittest.TestCase):
         self.assertIn("does not match reviewed GCP_PROJECT_ID", result.stderr)
 
     def test_placeholder_is_allowed_only_for_ci_syntax_check(self):
-        placeholder_target = BASE_TARGET.replace("correct-project", "REPLACE_ME")
+        placeholder_target = BASE_TARGET.replace(
+            "BUILD_SOURCE_BUCKET=correct-project-agreement-build-source",
+            "BUILD_SOURCE_BUCKET=REPLACE_ME",
+        ).replace("correct-project", "REPLACE_ME")
         blocked = self.run_validator(placeholder_target)
         allowed = self.run_validator(placeholder_target, "--allow-placeholders")
         self.assertNotEqual(blocked.returncode, 0)

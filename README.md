@@ -179,8 +179,9 @@ Production deployment is intentionally disabled until
 [`deploy/production-target.env`](deploy/production-target.env) contains the
 reviewed, non-secret target values. That file is the code-reviewed allowlist for
 the GCP project, region, Cloud Run service, Artifact Registry repository, Cloud
-SQL instance, Secret Manager entries, and runtime service account. A placeholder
-or malformed value stops deployment before authentication or build submission.
+Build source bucket, SQL instance, Secret Manager entries, and runtime service
+account. A placeholder or malformed value stops deployment before authentication
+or build submission.
 Set `CLOUD_SQL_INSTANCE=none` only when the reviewed `DATABASE_URL` secret points
 to an external PostgreSQL service; this prevents Cloud Build from attaching an
 unrelated Cloud SQL instance.
@@ -224,6 +225,10 @@ Direct `gcloud builds submit` calls are fail-closed because every deployment
 substitution defaults to `REPLACE_ME`. The GitHub workflow passes all targets
 explicitly with `--project` and `--region`; it never inherits a developer's
 active local gcloud project.
+
+GitHub uploads each source archive only to the reviewed `BUILD_SOURCE_BUCKET`.
+That bucket uses uniform access, public-access prevention, and a one-day object
+lifecycle, so the deployer does not need access to unrelated Cloud Storage data.
 
 ### One-time GCP bootstrap
 
