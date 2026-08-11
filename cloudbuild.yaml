@@ -112,6 +112,7 @@ steps:
           --service-account "${_RUNTIME_SERVICE_ACCOUNT}" \
           --port 8080 \
           "$${cloud_sql_args[@]}" \
+          --remove-env-vars DATABASE_URL,APP_SECRET_KEY \
           --update-env-vars APP_ENV=production \
           --update-secrets "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
 
