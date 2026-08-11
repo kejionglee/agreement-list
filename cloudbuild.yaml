@@ -1,0 +1,66 @@
+# Test, build, push, and deploy to Cloud Run.
+# Usage: gcloud builds submit --config=cloudbuild.yaml
+substitutions:
+  _REGION: us-central1
+  _SERVICE: agreement-dashboard
+  _ARTIFACT_REPOSITORY: agreement-app
+  _CLOUD_SQL_INSTANCE: agreement-db
+  _DATABASE_URL_SECRET: agreement-database-url
+  _APP_SECRET_KEY_SECRET: agreement-app-secret
+  _VITE_GOOGLE_MAPS_API_KEY: ""
+
+steps:
+  - name: "node:24.18.1-alpine"
+    dir: "frontend"
+    entrypoint: "sh"
+    args: ["-c", "npm ci && npm audit --audit-level=high && npm run build"]
+
+  - name: "python:3.12-slim"
+    dir: "backend"
+    entrypoint: "sh"
+    args:
+      - "-c"
+      - "pip install --disable-pip-version-check --no-cache-dir -r requirements.txt pip-audit==2.10.1 && pip-audit -r requirements.txt && python -m unittest discover -s tests -v"
+
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "--build-arg"
+      - "MAPS_BROWSER_VALUE=${_VITE_GOOGLE_MAPS_API_KEY}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:latest"
+      - "."
+
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"]
+
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:latest"]
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "${_SERVICE}"
+      - "--image"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
+      - "--region"
+      - "${_REGION}"
+      - "--platform"
+      - "managed"
+      - "--allow-unauthenticated"
+      - "--port"
+      - "8080"
+      - "--add-cloudsql-instances"
+      - "${PROJECT_ID}:${_REGION}:${_CLOUD_SQL_INSTANCE}"
+      - "--update-env-vars"
+      - "APP_ENV=production"
+      - "--update-secrets"
+      - "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:latest"

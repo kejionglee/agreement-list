@@ -1,0 +1,278 @@
+# Agreement Workspace
+
+A secure, responsive workspace for managing property agreements, commission splits, reporting, saved table views, and CSV exports. The application uses a React/Vite frontend and a FastAPI/SQLAlchemy backend. SQLite is convenient for local development; PostgreSQL is required for durable production storage.
+
+## What it manages
+
+The agreement record covers the landlord or seller, tenant or buyer, premises, agreement dates, authorised contacts, close period, rent/sale details, seller and buyer commission inputs, calculated receivables, Inland/agent splits, banking details, PBB/PBA, meter details, and alternate-owner details.
+
+## Local development
+
+### 1. Start the backend
+
+Use Python 3.11 or 3.12. From the project root:
+
+```bash
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+The backend reads optional settings from `backend/.env`. SQLite is used automatically when `DATABASE_URL` is omitted. Set a stable local signing key so sessions survive backend restarts:
+
+```dotenv
+APP_SECRET_KEY=replace-with-a-random-local-key-at-least-32-characters
+# DATABASE_URL=postgresql://agreement-app:password@127.0.0.1:5432/agreements
+```
+
+Then start the API:
+
+```bash
+uvicorn app.main:app --reload
+```
+
+- API: http://127.0.0.1:8000
+- API documentation: http://127.0.0.1:8000/docs
+- Health check: http://127.0.0.1:8000/api/health
+
+If `APP_SECRET_KEY` is omitted locally, the app creates a temporary key and logs a warning. Existing login sessions will become invalid whenever that process restarts.
+
+### 2. Start the frontend
+
+In another terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://127.0.0.1:5173. Vite proxies `/api` requests to the local backend.
+
+### 3. Bootstrap the first account
+
+Registration is disabled unless `ALLOW_REGISTRATION=true`, including on an empty database. Start a temporary bootstrap process with registration enabled:
+
+```bash
+cd backend
+ALLOW_REGISTRATION=true uvicorn app.main:app --reload
+```
+
+In another terminal, create the trusted account:
+
+```bash
+curl --request POST http://127.0.0.1:8000/api/auth/register \
+  --header "Content-Type: application/json" \
+  --data '{"email":"admin@example.com","password":"replace-with-a-strong-password"}'
+```
+
+Stop that process and restart the backend normally so registration closes again. In production, keep the service private during bootstrap or temporarily restrict the Cloud Run invoker policy, then remove `ALLOW_REGISTRATION` from the revision. All authenticated users currently work with the same agreement dataset, so only trusted workspace members should be invited.
+
+## Configuration
+
+| Setting | Local default | Production guidance |
+| --- | --- | --- |
+| `APP_ENV` | Empty | Set to `production`. Cloud Run is also detected from `K_SERVICE`. |
+| `DATABASE_URL` | `backend/agreements.db` via SQLite | Required. Use a durable PostgreSQL database. Startup fails if it is missing. |
+| `APP_SECRET_KEY` | Temporary random key | Required and must contain at least 32 characters. Keep it in a secret manager. |
+| `ALLOW_REGISTRATION` | `false` | Leave unset or `false`. Set to `true` only during a controlled registration window. |
+| `CORS_ORIGINS` | Empty | Leave empty for the same-origin production build. For separate frontends, use comma-separated exact origins such as `https://app.example.com`. |
+| `STATIC_DIR` | Empty | Set to the built frontend directory when FastAPI should serve the SPA. |
+| `VITE_GOOGLE_MAPS_API_KEY` | Empty | Optional build-time frontend variable for address autocomplete. |
+
+Do not use SQLite in Cloud Run: its container filesystem is ephemeral and data can disappear when an instance is replaced.
+
+## Production build
+
+Build the frontend, then let FastAPI serve it:
+
+```bash
+cd frontend
+npm ci
+npm run build
+cd ../backend
+source .venv/bin/activate
+pip install -r requirements.txt
+APP_ENV=production \
+DATABASE_URL="postgresql://agreement-app:password@127.0.0.1:5432/agreements" \
+APP_SECRET_KEY="replace-with-a-random-secret-at-least-32-characters" \
+STATIC_DIR="../frontend/dist" \
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+The included `Dockerfile` performs the same frontend build and serves the compiled SPA from the backend on port 8080.
+
+## Google Maps address search
+
+Address inputs continue to work as plain text without Google Maps. To enable Places autocomplete:
+
+1. Create a restricted browser API key in Google Cloud Console.
+2. Enable the Maps JavaScript API and Places API.
+3. Restrict the key to the application’s permitted web origins and only those APIs.
+4. Add this build-time variable to `frontend/.env.local`:
+
+   ```dotenv
+   VITE_GOOGLE_MAPS_API_KEY=your_restricted_browser_key
+   ```
+
+5. Restart the frontend development server or rebuild the frontend.
+
+`VITE_GOOGLE_MAPS_API_KEY` is compiled into the browser bundle; it is not a server secret. Local `.env` files are excluded from Docker and Cloud Build. For Docker, pass the intended restricted key explicitly with `--build-arg MAPS_BROWSER_VALUE=...`. For Cloud Build, set the `_VITE_GOOGLE_MAPS_API_KEY` substitution. Continue to enforce browser-origin and API restrictions in Google Cloud.
+
+## Google Cloud Run and Cloud SQL
+
+### Create PostgreSQL
+
+```bash
+export PROJECT_ID=your-gcp-project-id
+export REGION=us-central1
+export INSTANCE_NAME=agreement-db
+
+gcloud sql instances create "$INSTANCE_NAME" \
+  --database-version=POSTGRES_15 \
+  --tier=db-f1-micro \
+  --region="$REGION"
+
+# The prompt disables character echo; the password is not stored in shell
+# history or exposed as a command-line argument.
+gcloud sql users set-password postgres \
+  --instance="$INSTANCE_NAME" \
+  --prompt-for-password
+
+gcloud sql databases create agreements --instance="$INSTANCE_NAME"
+gcloud sql users create agreement-app --instance="$INSTANCE_NAME"
+gcloud sql users set-password agreement-app \
+  --instance="$INSTANCE_NAME" \
+  --prompt-for-password
+
+export CONNECTION_NAME="$PROJECT_ID:$REGION:$INSTANCE_NAME"
+```
+
+Use a larger instance tier and appropriate availability, backups, and point-in-time recovery for production.
+
+### Store required secrets
+
+The included `cloudbuild.yaml` expects these Secret Manager names by default:
+
+- `agreement-database-url` for `DATABASE_URL`
+- `agreement-app-secret` for `APP_SECRET_KEY`
+
+Create them once:
+
+```bash
+# getpass reads from the terminal with echo disabled. quote(..., safe="")
+# percent-encodes every URI-reserved character in the database password.
+CONNECTION_NAME="$CONNECTION_NAME" python3 -c \
+  'import getpass, os, urllib.parse; password=getpass.getpass("Database password: "); encoded=urllib.parse.quote(password, safe=""); connection=os.environ["CONNECTION_NAME"]; print(f"postgresql://agreement-app:{encoded}@/agreements?host=/cloudsql/{connection}", end="")' \
+  | gcloud secrets create agreement-database-url --data-file=-
+
+openssl rand -base64 48 \
+  | gcloud secrets create agreement-app-secret --data-file=-
+```
+
+Grant the Cloud Run runtime service account access to both secret values before deploying. To add a new value later, use `gcloud secrets versions add SECRET_NAME --data-file=-` instead of recreating the secret.
+
+### Deploy with Cloud Build
+
+Enable the required services:
+
+```bash
+gcloud services enable \
+  run.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  secretmanager.googleapis.com \
+    sqladmin.googleapis.com
+```
+
+Create the regional Artifact Registry repository once (the build defaults to `agreement-app`):
+
+```bash
+gcloud artifacts repositories create agreement-app \
+  --repository-format=docker \
+  --location="$REGION" \
+  --description="Agreement Workspace container images"
+```
+
+Confirm the Cloud Build service account can write to that repository and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Admin`, and `Service Account User` on the runtime identity). The Cloud Run runtime service account needs `Cloud SQL Client` plus Secret Manager access to the two configured secrets.
+
+Then submit the build. `_CLOUD_SQL_INSTANCE` defaults to `agreement-db`; override it when the instance has another name:
+
+```bash
+gcloud builds submit --config=cloudbuild.yaml \
+  --substitutions=_CLOUD_SQL_INSTANCE="$INSTANCE_NAME"
+```
+
+The build runs the frontend build and backend test suite before producing an image. Images are stored in regional Artifact Registry and tagged with Cloud Build's always-available `BUILD_ID`; the Cloud SQL instance is attached during deployment, and existing unrelated runtime environment variables/secrets are preserved. Override `_ARTIFACT_REPOSITORY`, `_DATABASE_URL_SECRET`, `_APP_SECRET_KEY_SECRET`, `_CLOUD_SQL_INSTANCE`, or `_VITE_GOOGLE_MAPS_API_KEY` at submission time when needed.
+
+The service intentionally allows unauthenticated network access so users can reach the login screen; agreement APIs still require a valid bearer token. Apply your organisation’s Cloud Run access policy if the entire service should be private.
+
+## Database migrations
+
+Startup creates missing tables and applies the included additive migrations. Existing SQLite and PostgreSQL data is retained, and the legacy `closed_amount` value is backfilled into `seller_closed_amount` when needed.
+
+To run migrations explicitly:
+
+```bash
+cd backend
+source .venv/bin/activate
+python run_migrate.py
+```
+
+Back up a production database before applying a new application release.
+
+## CSV import
+
+CSV files are intentionally excluded from application images and Cloud Build uploads. Pass the local export path to the importer. The legacy `Book1.csv` lacks agreement type and has many blank PBB values, so supply those defaults explicitly. Validate first:
+
+```bash
+cd backend
+source .venv/bin/activate
+python -m app.import_agreements Book1.csv \
+  --default-rent-or-sale Rent \
+  --default-pbb No \
+  --skip-invalid \
+  --dry-run
+```
+
+Review every rejected row, take a database backup, then rerun without `--dry-run`. By default any invalid row aborts the import before database writes. `--skip-invalid` explicitly opts into committing valid rows while reporting rejected row numbers; omit it when every row must succeed.
+
+The importer is not idempotent and does not deduplicate existing agreements. Back up the database first and do not rerun a successful import unless duplicate records are intended.
+
+## Mail merge
+
+Authenticated users can upload macro-free Word `.docx` formats or ZIP packs containing Word files. Word formats may use tags such as `{{tenant_name}}` or safe Word `MERGEFIELD` fields; common legacy names are normalized automatically. Unknown `{{custom_field}}` tags become one-off inputs when a document is generated. Stale links to local Excel/ODC mail-merge sources are removed during import, cached sample values are masked, and native fields are flattened into ordinary text in generated copies.
+
+Only Word files with at least one detected merge field appear in the Generate dialog. PDF upload and download are blocked because the service does not include a full PDF active-content sanitizer; keep reference PDFs outside the shared library. Uploaded archives and generated documents are checked for active field codes, damaged members, unsafe paths, cached merge data, and expansion limits. Legacy stored files are checked again before download or generation.
+
+The shared library is capped at 250 files and 250 MB. Delete unused formats before importing another pack when either limit is reached. Keep originals in an independently backed-up document store; the database copy is intended for application use, not as the only archive.
+
+## Validation before release
+
+Run these checks from a clean checkout after installing dependencies:
+
+```bash
+source backend/.venv/bin/activate
+npm test
+python -m compileall backend/app backend/tests
+cd backend
+python run_migrate.py
+```
+
+`npm test` creates the production frontend bundle and runs the backend regression suite. With the backend running, verify database connectivity and security headers:
+
+```bash
+curl --fail --include http://127.0.0.1:8000/api/health
+```
+
+A successful health response confirms the API can query its configured database. Complete a browser smoke test as well: sign in, create/edit/delete a disposable agreement, apply filters, open Reports, and export a CSV.
+
+## Troubleshooting
+
+- **Backend exits with `DATABASE_URL must be configured in production`:** supply a PostgreSQL connection through Secret Manager.
+- **Backend exits because `APP_SECRET_KEY` is missing or short:** supply a random secret containing at least 32 characters. Rotating it signs everyone out.
+- **Cloud SQL connection fails:** confirm the Cloud SQL instance is attached to the Cloud Run service, the URL’s socket path uses the exact connection name, and the runtime service account has the Cloud SQL Client role.
+- **Registration returns 403:** registration is disabled, including on an empty database. Enable `ALLOW_REGISTRATION=true` only during a controlled bootstrap/invite window, restart the service, create the trusted account, then disable it again.
+- **Google address suggestions do not appear:** confirm the frontend was rebuilt with `VITE_GOOGLE_MAPS_API_KEY`, both APIs are enabled, and the key’s browser-origin restrictions include the current hostname.
+- **Python dependency wheels fail to build:** use Python 3.11 or 3.12.

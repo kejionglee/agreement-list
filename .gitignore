@@ -1,0 +1,42 @@
+.DS_Store
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Dependencies and build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+
+# Python environments and caches
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local databases and generated exports
+*.db
+*.sqlite
+*.sqlite3
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+agreements-*.csv
+backend/*.csv
+*.csv
+**/*.csv
+sanitized-mail-merge-templates/
+sanitized-mail-merge-templates.zip
+sanitized-mail-merge-templates*/
+sanitized-mail-merge-templates*.zip
