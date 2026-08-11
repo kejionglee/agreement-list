@@ -48,6 +48,59 @@ SIGNED_DOCX = "Surat Wakil - TNB-Owner(SSH).docx"
 # with reliable user-editable fields. Tagged role-specific variants are kept.
 UNTAGGED_DOCX = "PBA - Termination Letter.docx"
 
+# Privacy-safe labels shown in the Mail merge library and Generate picker.
+# They describe the business purpose and party combination without exposing
+# source filenames, property names, staff initials, or former customer names.
+DISPLAY_LABELS = {
+    ("Authorisation", 1): "Tenancy & Utilities - Alternate Owner Bank Authorisation",
+    ("Authorisation", 2): "Tenancy & Utilities - Personal Owner Authorisation",
+    ("Authorisation", 3): "Tenancy & Utilities - Company Owner Bank Authorisation",
+    ("Authorisation", 4): "Tenancy & Utilities - Company Owner Authorisation",
+    ("Authorisation", 5): "Tenancy & Utilities - Personal Owner Bank Authorisation",
+    ("Authorisation", 6): "Tenancy & Utilities - Personal Tenant Authorisation",
+    ("Authorisation", 7): "Tenancy & Utilities - Company Tenant Authorisation",
+    ("PBA", 1): "PBA - Lost Deposit Receipt Letter (Legacy)",
+    ("PBA", 2): "PBA - Lost Deposit Receipt Letter",
+    ("PBA", 3): "PBA - Account Termination (Company Tenant)",
+    ("PBA", 4): "PBA - Account Termination (Personal Tenant)",
+    ("PBA", 5): "PBA - Account Termination (Company Owner)",
+    ("PBA", 6): "PBA - Account Termination (Personal Owner)",
+    ("PBA", 7): "PBA - Non-Objection (Company Owner and Personal Tenant, Malay)",
+    ("PBA", 8): "PBA - Non-Objection (Company Owner and Personal Tenant, English)",
+    ("PBA", 9): "PBA - Non-Objection (Personal Owner and Personal Tenant)",
+    ("PBA", 10): "PBA - Non-Objection (Personal Owner and Company Tenant)",
+    ("PBA", 11): "PBA - Non-Objection (Personal Owner)",
+    ("PBA", 12): "PBA - Representative Letter (Personal Owner, Premises Included)",
+    ("PBA", 13): "PBA - Representative Letter (Company Tenant, Director)",
+    ("PBA", 14): "PBA - Representative Letter (Company Tenant, Company Details)",
+    ("PBA", 15): "PBA - Representative Letter (Personal Owner, Compact)",
+    ("Tenancy", 1): "Tenancy Agreement - Company Owner and Company Tenant",
+    ("Tenancy", 2): "Tenancy Agreement - Personal Owner and Company Tenant (Variant A)",
+    ("Tenancy", 3): "Tenancy Agreement - Personal Owner and Company Tenant (Variant B)",
+    ("Tenancy", 4): "Tenancy Agreement - Personal Owner and Company Tenant (IWK Clause)",
+    ("Tenancy", 5): "Tenancy Agreement - Personal Owner and Company Tenant (Standard)",
+    ("Tenancy", 6): "Tenancy Agreement - Personal Owner and Personal Tenant",
+    ("TNB", 1): "TNB - Representative Letter (Personal Owner, Compact)",
+    ("TNB", 2): "TNB - Representative Letter (Company Owner, Director)",
+    ("TNB", 3): "TNB - Representative Letter (Personal Owner, Detailed)",
+    ("TNB", 4): "TNB - Representative Letter (Company Tenant, Variant A)",
+    ("TNB", 5): "TNB - Representative Letter (Company Tenant, Variant B)",
+    ("TNB", 6): "TNB - Representative Letter (Company Tenant, Director Representative)",
+    ("TNB", 7): "TNB - Representative Letter (Company Tenant, Employee Representative)",
+    ("TNB", 8): "TNB - Representative Letter (Company Tenant, Partner Representative)",
+    ("TNB", 9): "TNB - Representative Letter (Personal Tenant, Detailed)",
+    ("TNB", 10): "TNB - Representative Letter (Personal Tenant, Compact)",
+    ("TNB", 11): "TNB - Supply Authorisation (Company Owner)",
+    ("TNB", 12): "TNB - Supply Authorisation (Company Tenant, Variant A)",
+    ("TNB", 13): "TNB - Supply Authorisation (Company Tenant, Variant B)",
+    ("TNB", 14): "TNB - Supply Authorisation (Company Owner, Short Form)",
+    ("TNB", 15): "TNB - Supply Authorisation (Personal Owner)",
+    ("TNB", 16): "TNB - Supply Authorisation (Company Tenant, Variant C)",
+    ("TNB", 17): "TNB - Refund Authorisation (Company Owner, Bank Account)",
+    ("TNB", 18): "TNB - Early Supply Request (Personal Owner)",
+    ("TNB", 19): "TNB - Early Supply Request (Company Owner)",
+}
+
 SENSITIVE_NATIVE_KEYS = {
     "landlord",
     "landlord_name",
@@ -619,7 +672,10 @@ def prepare(
             placeholders = document_templates.extract_placeholders(final_data)
             prepared.append(
                 PreparedTemplate(
-                    name=f"{category} Mail Merge {number:02d}",
+                    name=DISPLAY_LABELS.get(
+                        (category, number),
+                        f"{category} Mail Merge {number:02d}",
+                    ),
                     file_name=destination.name,
                     category=category,
                     kind="docx",
@@ -634,6 +690,10 @@ def prepare(
             counters["pdf_excluded_by_safety_policy"] += 1
         else:
             counters["unsupported_excluded"] += 1
+
+    display_names = [item.name for item in prepared]
+    if len(display_names) != len(set(display_names)):
+        raise RuntimeError("Mail merge display labels must be unique.")
 
     manifest = {
         "created_at": datetime.now(timezone.utc).isoformat(),
