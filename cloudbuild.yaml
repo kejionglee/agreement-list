@@ -7,6 +7,7 @@ substitutions:
   _SERVICE: REPLACE_ME
   _ARTIFACT_REPOSITORY: REPLACE_ME
   _BUILD_SOURCE_BUCKET: REPLACE_ME
+  _BUILD_SERVICE_ACCOUNT: REPLACE_ME
   _CLOUD_SQL_INSTANCE: REPLACE_ME
   _DATABASE_URL_SECRET: REPLACE_ME
   _APP_SECRET_KEY_SECRET: REPLACE_ME
@@ -27,6 +28,7 @@ steps:
           --expect "CLOUD_RUN_SERVICE=${_SERVICE}" \
           --expect "ARTIFACT_REPOSITORY=${_ARTIFACT_REPOSITORY}" \
           --expect "BUILD_SOURCE_BUCKET=${_BUILD_SOURCE_BUCKET}" \
+          --expect "BUILD_SERVICE_ACCOUNT=${_BUILD_SERVICE_ACCOUNT}" \
           --expect "CLOUD_SQL_INSTANCE=${_CLOUD_SQL_INSTANCE}" \
           --expect "DATABASE_URL_SECRET=${_DATABASE_URL_SECRET}" \
           --expect "APP_SECRET_KEY_SECRET=${_APP_SECRET_KEY_SECRET}" \
@@ -34,6 +36,7 @@ steps:
         for value in \
           "${_EXPECTED_PROJECT_ID}" "${_REGION}" "${_SERVICE}" \
           "${_ARTIFACT_REPOSITORY}" "${_BUILD_SOURCE_BUCKET}" \
+          "${_BUILD_SERVICE_ACCOUNT}" \
           "${_CLOUD_SQL_INSTANCE}" \
           "${_DATABASE_URL_SECRET}" "${_APP_SECRET_KEY_SECRET}" \
           "${_RUNTIME_SERVICE_ACCOUNT}"; do
@@ -44,6 +47,8 @@ steps:
         gcloud artifacts repositories describe "${_ARTIFACT_REPOSITORY}" \
           --project="${PROJECT_ID}" --location="${_REGION}" >/dev/null
         gcloud storage buckets describe "gs://${_BUILD_SOURCE_BUCKET}" \
+          --project="${PROJECT_ID}" >/dev/null
+        gcloud iam service-accounts describe "${_BUILD_SERVICE_ACCOUNT}" \
           --project="${PROJECT_ID}" >/dev/null
         if [ "${_CLOUD_SQL_INSTANCE}" != "none" ]; then
           test "$$(gcloud sql instances describe "${_CLOUD_SQL_INSTANCE}" \
@@ -139,3 +144,6 @@ steps:
 images:
   - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:${BUILD_ID}"
   - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPOSITORY}/${_SERVICE}:latest"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

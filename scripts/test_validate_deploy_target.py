@@ -15,6 +15,7 @@ GCP_REGION=asia-southeast1
 CLOUD_RUN_SERVICE=agreement-dashboard
 ARTIFACT_REPOSITORY=agreement-app
 BUILD_SOURCE_BUCKET=correct-project-agreement-build-source
+BUILD_SERVICE_ACCOUNT=agreement-build@correct-project.iam.gserviceaccount.com
 CLOUD_SQL_INSTANCE=agreement-db
 DATABASE_URL_SECRET=agreement-database-url
 APP_SECRET_KEY_SECRET=agreement-app-secret
@@ -52,13 +53,20 @@ class DeployTargetValidationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("target lock mismatch", result.stderr)
 
-    def test_lock_covers_database_and_runtime_coordinates(self):
+    def test_lock_covers_build_database_and_runtime_coordinates(self):
+        changed_build_target = BASE_TARGET.replace(
+            "BUILD_SERVICE_ACCOUNT=agreement-build@correct-project.iam.gserviceaccount.com",
+            "BUILD_SERVICE_ACCOUNT=other-build@correct-project.iam.gserviceaccount.com",
+        )
         changed_target = BASE_TARGET.replace(
             "CLOUD_SQL_INSTANCE=agreement-db",
             "CLOUD_SQL_INSTANCE=other-db",
         )
+        build_result = self.run_validator(changed_build_target, "--expected-lock", BASE_LOCK)
         result = self.run_validator(changed_target, "--expected-lock", BASE_LOCK)
+        self.assertNotEqual(build_result.returncode, 0)
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("target lock mismatch", build_result.stderr)
         self.assertIn("target lock mismatch", result.stderr)
 
     def test_external_database_target_uses_explicit_none(self):

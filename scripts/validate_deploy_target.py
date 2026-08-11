@@ -16,6 +16,7 @@ REQUIRED_KEYS = (
     "CLOUD_RUN_SERVICE",
     "ARTIFACT_REPOSITORY",
     "BUILD_SOURCE_BUCKET",
+    "BUILD_SERVICE_ACCOUNT",
     "CLOUD_SQL_INSTANCE",
     "DATABASE_URL_SECRET",
     "APP_SECRET_KEY_SECRET",
@@ -81,15 +82,17 @@ def validate_target(values: dict[str, str], *, allow_placeholders: bool) -> str:
         if not pattern.fullmatch(value):
             raise TargetValidationError(f"Invalid {key}: {value!r}")
 
-    runtime = values["RUNTIME_SERVICE_ACCOUNT"]
     project = values["GCP_PROJECT_ID"]
-    if runtime.upper() not in PLACEHOLDERS:
-        runtime_pattern = re.compile(
-            rf"^[a-z][a-z0-9-]{{4,28}}[a-z0-9]@{re.escape(project)}\.iam\.gserviceaccount\.com$"
-        )
-        if not runtime_pattern.fullmatch(runtime):
+    service_account_pattern = re.compile(
+        rf"^[a-z][a-z0-9-]{{4,28}}[a-z0-9]@{re.escape(project)}\.iam\.gserviceaccount\.com$"
+    )
+    for key in ("BUILD_SERVICE_ACCOUNT", "RUNTIME_SERVICE_ACCOUNT"):
+        service_account = values[key]
+        if service_account.upper() in PLACEHOLDERS:
+            continue
+        if not service_account_pattern.fullmatch(service_account):
             raise TargetValidationError(
-                "RUNTIME_SERVICE_ACCOUNT must belong to the reviewed GCP project"
+                f"{key} must belong to the reviewed GCP project"
             )
 
     return f"{project}/{values['GCP_REGION']}/{values['CLOUD_RUN_SERVICE']}"

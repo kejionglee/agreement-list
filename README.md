@@ -178,10 +178,10 @@ Grant the Cloud Run runtime service account access to both secret values before 
 Production deployment is intentionally disabled until
 [`deploy/production-target.env`](deploy/production-target.env) contains the
 reviewed, non-secret target values. That file is the code-reviewed allowlist for
-the GCP project, region, Cloud Run service, Artifact Registry repository, Cloud
-Build source bucket, SQL instance, Secret Manager entries, and runtime service
-account. A placeholder or malformed value stops deployment before authentication
-or build submission.
+the GCP project, region, Cloud Run service, dedicated Artifact Registry
+repository, Cloud Build source bucket, dedicated build service account, SQL
+instance, Secret Manager entries, and runtime service account. A placeholder or
+malformed value stops deployment before authentication or build submission.
 Set `CLOUD_SQL_INSTANCE=none` only when the reviewed `DATABASE_URL` secret points
 to an external PostgreSQL service; this prevents Cloud Build from attaching an
 unrelated Cloud SQL instance.
@@ -252,13 +252,18 @@ gcloud artifacts repositories create agreement-app \
   --description="Agreement Workspace container images"
 ```
 
-Confirm the Cloud Build execution service account can write to the repository
-and deploy Cloud Run revisions (`Artifact Registry Writer`, `Cloud Run Developer`,
-and `Service Account User` on the reviewed runtime identity). The dedicated
-Cloud Run runtime service account needs `Cloud SQL Client` plus secret-level
-`Secret Manager Secret Accessor` grants for only the two configured secrets.
-The GitHub deployment identity needs permission to submit and inspect builds,
-but does not need access to database or application secret values.
+Use a dedicated Cloud Build execution service account named in the reviewed
+target. Give it `Artifact Registry Writer` on only the app's repository, `Cloud
+Run Developer` on only the reviewed service, `Service Account User` on only the
+reviewed runtime identity, read access to only the source bucket and configured
+secret metadata, and `Logs Writer`. The GitHub deployment identity needs
+permission to submit and inspect builds plus `Service Account User` on only this
+dedicated build identity. It must not impersonate a default account with broad
+`Editor` access and does not need database or application secret values.
+
+The dedicated Cloud Run runtime service account needs `Cloud SQL Client` when a
+Cloud SQL instance is configured, plus secret-level `Secret Manager Secret
+Accessor` grants for only the two configured secrets.
 
 Cloud Build runs the frontend build and backend test suite before producing an
 image. Images are stored in the reviewed regional repository and tagged with
