@@ -2516,6 +2516,15 @@ tbody tr:hover td {
   margin-top: 18px;
 }
 
+.register-empty-state {
+  text-align: center;
+}
+
+.mobile-register-controls,
+.mobile-register-list {
+  display: none;
+}
+
 .alert-error {
   justify-content: space-between;
   color: #b91c1c;
@@ -4359,6 +4368,375 @@ tbody tr:hover td {
     padding-right: max(12px, env(safe-area-inset-right, 0px));
     padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
     padding-left: max(12px, env(safe-area-inset-left, 0px));
+  }
+}
+
+/* On phones, the agreement register becomes a scan-first card list. The
+   full customizable table remains the canonical desktop representation. */
+@media (max-width: 820px) {
+  .columns-action,
+  .col-picker,
+  .layout-chip,
+  .table-scroll-top,
+  .table-wrap {
+    display: none;
+  }
+
+  .command-actions .btn:not(.columns-action) {
+    width: 100%;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .metric-card {
+    min-height: 132px;
+    padding: 14px;
+  }
+
+  .metric-value,
+  .metric-value-money {
+    margin: 14px 0 10px;
+    overflow-wrap: anywhere;
+    font-size: clamp(1rem, 5vw, 1.35rem);
+  }
+
+  .metric-detail {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .metric-detail span + span::before {
+    display: none;
+  }
+
+  .mobile-register-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .mobile-register-controls label {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .mobile-register-controls label > span {
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+  }
+
+  .mobile-register-controls select {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 34px 0 11px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background-color: var(--surface);
+    color: var(--text);
+    font-size: 16px;
+  }
+
+  .mobile-register-list {
+    display: block;
+  }
+
+  .mobile-register-list > ol {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .mobile-register-list > ol > li {
+    min-width: 0;
+  }
+
+  .mobile-register-loading,
+  .mobile-register-list > .register-empty-state {
+    display: flex;
+    min-height: 220px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 10px;
+    padding: 28px 18px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text-muted);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .mobile-register-list .register-empty-state .empty-icon {
+    margin-bottom: 2px;
+  }
+
+  .mobile-agreement-card {
+    position: relative;
+    min-width: 0;
+    padding: 15px 15px 14px;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-md);
+  }
+
+  .mobile-agreement-card--active { border-left-color: var(--success); }
+  .mobile-agreement-card--expiring { border-left-color: var(--warning); }
+  .mobile-agreement-card--expired { border-left-color: var(--danger); }
+
+  .mobile-agreement-card-topline {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .mobile-agreement-reference {
+    color: var(--text-muted);
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .mobile-agreement-badges {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .agreement-kind {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--accent-subtle);
+    color: var(--accent);
+    font-size: 0.6875rem;
+    font-weight: 750;
+  }
+
+  .agreement-kind--sale {
+    background: var(--teal-subtle);
+    color: var(--teal);
+  }
+
+  .mobile-agreement-card h4 {
+    margin: 14px 0 4px;
+    color: var(--navy);
+    font-size: 1rem;
+    line-height: 1.35;
+    letter-spacing: -0.018em;
+    overflow-wrap: anywhere;
+  }
+
+  .mobile-agreement-tenant {
+    display: flex;
+    min-width: 0;
+    align-items: baseline;
+    gap: 7px;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+  }
+
+  .mobile-agreement-tenant span {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+  }
+
+  .mobile-agreement-tenant strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mobile-agreement-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 14px;
+    margin: 14px 0;
+    padding: 13px 0;
+    border-top: 1px solid var(--border-light);
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .mobile-agreement-facts > div {
+    min-width: 0;
+  }
+
+  .mobile-agreement-facts dt {
+    margin-bottom: 3px;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 650;
+  }
+
+  .mobile-agreement-facts dd {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .mobile-agreement-term {
+    grid-column: 1 / -1;
+  }
+
+  .mobile-agreement-money {
+    color: var(--navy) !important;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-agreement-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .mobile-agreement-actions > .btn {
+    min-width: 0;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .mobile-more-menu {
+    position: relative;
+  }
+
+  .mobile-more-menu--open {
+    z-index: 8;
+  }
+
+  .mobile-more-menu-toggle {
+    display: inline-flex;
+    min-width: 58px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .mobile-more-menu-toggle span {
+    margin-left: 4px;
+    color: var(--text-muted);
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
+
+  .mobile-more-menu--open .mobile-more-menu-toggle,
+  .mobile-more-menu-toggle:hover {
+    border-color: var(--accent);
+    background: var(--accent-subtle);
+    color: var(--accent);
+  }
+
+  .mobile-more-menu-panel {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 7px);
+    display: grid;
+    width: 176px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: var(--shadow-xl);
+  }
+
+  .mobile-more-menu-panel button {
+    min-height: 44px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .mobile-more-menu-panel button:hover,
+  .mobile-more-menu-panel button:focus-visible {
+    background: var(--accent-subtle);
+    color: var(--accent);
+  }
+
+  .mobile-more-menu-panel .mobile-more-delete {
+    color: var(--danger);
+  }
+
+  .mobile-more-menu-panel .mobile-more-delete:hover,
+  .mobile-more-menu-panel .mobile-more-delete:focus-visible {
+    background: var(--danger-subtle);
+    color: var(--danger);
+  }
+
+  .pagination-bar {
+    align-items: stretch;
+    flex-direction: column;
+    margin-top: 16px;
+    text-align: center;
+  }
+
+  .pagination {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .pagination .btn {
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 350px) {
+  .stats-grid,
+  .mobile-register-controls,
+  .mobile-agreement-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-agreement-term {
+    grid-column: auto;
   }
 }
 

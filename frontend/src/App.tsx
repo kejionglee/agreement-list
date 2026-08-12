@@ -429,6 +429,182 @@ function CellValue({ col, value, rentOrSale }: { col: string; value: unknown; re
   return <>{formatted}</>;
 }
 
+function agreementPartyName(row: Agreement, role: "landlord" | "tenant") {
+  if (role === "tenant") {
+    return (isCompanyParty(row.tenant_type) ? row.tenant_company : row.tenant) || "Not recorded";
+  }
+  return (isCompanyParty(row.landlord_type) ? row.l_company : row.landlord) || "Not recorded";
+}
+
+type RegisterEmptyStateProps = {
+  unavailable: boolean;
+  filtered: boolean;
+  onRetry: () => void;
+  onClear: () => void;
+  onCreate: () => void;
+};
+
+function RegisterEmptyState({ unavailable, filtered, onRetry, onClear, onCreate }: RegisterEmptyStateProps) {
+  if (unavailable) {
+    return (
+      <div className="register-empty-state">
+        <p className="empty-text">Agreement results are unavailable</p>
+        <p className="empty-sub">Retry after checking your connection.</p>
+        <div className="empty-actions">
+          <button type="button" className="btn btn-outline" onClick={onRetry}>Retry results</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="register-empty-state">
+      <IconEmpty />
+      <p className="empty-text">No agreements found</p>
+      <p className="empty-sub">
+        {filtered ? "Try a different search term or clear filters" : "Create your first agreement to start the register"}
+      </p>
+      <div className="empty-actions">
+        {filtered ? (
+          <button type="button" className="btn btn-outline" onClick={onClear}>Clear search and filters</button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={onCreate}>
+            <IconPlus /> Create first agreement
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type MobileAgreementCardProps = {
+  row: Agreement;
+  editing: boolean;
+  onEdit: (row: Agreement) => void;
+  onGenerate: (row: Agreement) => void;
+  onClone: (row: Agreement) => void;
+  onDelete: (row: Agreement) => void;
+};
+
+function MobileAgreementCard({ row, editing, onEdit, onGenerate, onClone, onDelete }: MobileAgreementCardProps) {
+  const status = expiryStatus(row.end_date);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const agreementType = row.rent_or_sale?.trim() || "Agreement";
+  const closePeriod = row.year && row.month
+    ? new Date(row.year, row.month - 1, 1).toLocaleDateString("en-MY", { month: "short", year: "numeric" })
+    : row.year ? String(row.year) : "Not recorded";
+  const term = row.start_date || row.end_date
+    ? `${row.start_date ? fmtDate(row.start_date) : "No start date"} – ${row.end_date ? fmtDate(row.end_date) : "Ongoing"}`
+    : "Not recorded";
+  const titleId = `mobile-agreement-title-${row.id}`;
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      if (!moreMenuRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMoreOpen(false);
+      moreButtonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePress);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePress);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [moreOpen]);
+
+  const runMoreAction = (action: (agreement: Agreement) => void) => {
+    setMoreOpen(false);
+    window.requestAnimationFrame(() => {
+      moreButtonRef.current?.focus();
+      action(row);
+    });
+  };
+
+  return (
+    <article
+      className={`mobile-agreement-card${status ? ` mobile-agreement-card--${status}` : ""}`}
+      aria-labelledby={titleId}
+    >
+      <div className="mobile-agreement-card-topline">
+        <span className="mobile-agreement-reference">#{row.id} · {closePeriod}</span>
+        <div className="mobile-agreement-badges">
+          <span className={`agreement-kind${agreementType.toLowerCase() === "sale" ? " agreement-kind--sale" : ""}`}>
+            {agreementType}
+          </span>
+          {status && <Badge status={status} />}
+        </div>
+      </div>
+
+      <h4 id={titleId}>{row.demised_premises || "Premises not recorded"}</h4>
+      <p className="mobile-agreement-tenant">
+        <span>Tenant</span>
+        <strong>{agreementPartyName(row, "tenant")}</strong>
+      </p>
+
+      <dl className="mobile-agreement-facts">
+        <div>
+          <dt>Landlord</dt>
+          <dd>{agreementPartyName(row, "landlord")}</dd>
+        </div>
+        <div>
+          <dt>Total receivable</dt>
+          <dd className="mobile-agreement-money">{fmtCurrency(row.total_receivable)}</dd>
+        </div>
+        <div className="mobile-agreement-term">
+          <dt>Agreement term</dt>
+          <dd>{term}</dd>
+        </div>
+      </dl>
+
+      <div className="mobile-agreement-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          aria-label={editing ? `Loading agreement ${row.id} for editing` : `Edit agreement ${row.id}`}
+          aria-busy={editing}
+          onClick={() => onEdit(row)}
+          disabled={editing}
+        >
+          {editing ? "Loading…" : "Edit"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline generate-action-btn"
+          aria-label={`Generate document for agreement ${row.id}`}
+          onClick={() => onGenerate(row)}
+        >
+          Generate
+        </button>
+        <div ref={moreMenuRef} className={`mobile-more-menu${moreOpen ? " mobile-more-menu--open" : ""}`}>
+          <button
+            ref={moreButtonRef}
+            type="button"
+            className="mobile-more-menu-toggle"
+            aria-label={`More actions for agreement ${row.id}`}
+            aria-expanded={moreOpen}
+            aria-controls={`mobile-actions-${row.id}`}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            More <span aria-hidden="true">⋯</span>
+          </button>
+          {moreOpen && (
+            <div id={`mobile-actions-${row.id}`} className="mobile-more-menu-panel" role="group" aria-label={`More actions for agreement ${row.id}`}>
+              <button type="button" onClick={() => runMoreAction(onClone)}>Clone agreement</button>
+              <button type="button" className="mobile-more-delete" onClick={() => runMoreAction(onDelete)}>Delete agreement</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
 // ── Main App ──
 
 export default function App() {
@@ -705,7 +881,27 @@ export default function App() {
     if (!wrap) return;
     const table = wrap.querySelector("table");
     if (!table) return;
-    setTopScrollWidth(table.scrollWidth);
+
+    let frameId: number | null = null;
+    const measure = () => {
+      if (frameId != null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        const nextWidth = wrap.offsetParent ? table.scrollWidth : null;
+        setTopScrollWidth((current) => current === nextWidth ? current : nextWidth);
+      });
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrap);
+    observer.observe(table);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      if (frameId != null) window.cancelAnimationFrame(frameId);
+    };
   }, [rows, displayCols, colWidths, view]);
 
   // Sync scroll positions between top bar and main table
@@ -1900,7 +2096,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`btn btn-outline${showColPicker ? " active" : ""}`}
+            className={`btn btn-outline columns-action${showColPicker ? " active" : ""}`}
             onClick={() => setShowColPicker(!showColPicker)}
             aria-expanded={showColPicker}
             disabled={layoutHydrating}
@@ -2120,6 +2316,32 @@ export default function App() {
         )}
       </div>
 
+      <div className="mobile-register-controls" aria-label="Agreement sorting">
+        <label>
+          <span>Sort by</span>
+          <select
+            name="agreement-sort"
+            value={sortBy}
+            onChange={(event) => { setSortBy(event.target.value); setPage(0); }}
+          >
+            {[...SORTABLE_COLS].map((column) => (
+              <option key={column} value={column}>{COLUMN_LABELS[column] ?? column}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Order</span>
+          <select
+            name="agreement-sort-order"
+            value={sortDir}
+            onChange={(event) => { setSortDir(event.target.value as "asc" | "desc"); setPage(0); }}
+          >
+            <option value="desc">Descending</option>
+            <option value="asc">Ascending</option>
+          </select>
+        </label>
+      </div>
+
       {/* Top horizontal scroll bar for wide table */}
       {rows.length > 0 && (
         <div className="table-scroll-top" ref={topScrollRef}>
@@ -2227,34 +2449,13 @@ export default function App() {
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={displayCols.length + 1} className="table-message" style={{ textAlign: "center" }}>
-                    {listError ? (
-                      <>
-                        <p className="empty-text">Agreement results are unavailable</p>
-                        <p className="empty-sub">Retry after checking your connection.</p>
-                        <div className="empty-actions">
-                          <button type="button" className="btn btn-outline" onClick={() => void load()}>Retry results</button>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <IconEmpty />
-                        <p className="empty-text">No agreements found</p>
-                        <p className="empty-sub">
-                          {(search || activeFilterCount > 0) ? "Try a different search term or clear filters" : "Click \"New\" to create your first agreement"}
-                        </p>
-                        <div className="empty-actions">
-                          {(search || activeFilterCount > 0) ? (
-                            <button type="button" className="btn btn-outline" onClick={() => { setSearch(""); clearFilters(); }}>
-                              Clear search and filters
-                            </button>
-                          ) : (
-                            <button type="button" className="btn btn-primary" onClick={openAdd}>
-                              <IconPlus /> Create first agreement
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
+                    <RegisterEmptyState
+                      unavailable={Boolean(listError)}
+                      filtered={Boolean(search || activeFilterCount > 0)}
+                      onRetry={() => void load()}
+                      onClear={() => { setSearch(""); clearFilters(); }}
+                      onCreate={openAdd}
+                    />
                   </td>
                 </tr>
               ) : rows.map((row) => {
@@ -2302,6 +2503,38 @@ export default function App() {
           </table>
         )}
       </div>
+
+      <section className="mobile-register-list" aria-label="Agreement register" aria-busy={loading}>
+        {loading ? (
+          <div className="mobile-register-loading" role="status" aria-live="polite">
+            <div className="spinner" aria-hidden="true" />
+            <span>Loading agreements…</span>
+          </div>
+        ) : rows.length === 0 ? (
+          <RegisterEmptyState
+            unavailable={Boolean(listError)}
+            filtered={Boolean(search || activeFilterCount > 0)}
+            onRetry={() => void load()}
+            onClear={() => { setSearch(""); clearFilters(); }}
+            onCreate={openAdd}
+          />
+        ) : (
+          <ol>
+            {rows.map((row) => (
+              <li key={row.id}>
+                <MobileAgreementCard
+                  row={row}
+                  editing={editingLoadingId === row.id}
+                  onEdit={(agreement) => void openEdit(agreement)}
+                  onGenerate={setGenerateAgreement}
+                  onClone={openClone}
+                  onDelete={setConfirmDelete}
+                />
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
 
       {/* Pagination */}
       {total > 0 && (
