@@ -15,13 +15,14 @@ substitutions:
   _VITE_GOOGLE_MAPS_API_KEY: ""
 
 steps:
-  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     id: "verify-deployment-target"
     entrypoint: "bash"
     args:
       - "-ceu"
       - |
-        python3 scripts/validate_deploy_target.py \
+        PYTHON="$$(command -v python3 || command -v python || echo "$${CLOUDSDK_PYTHON:-/usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3}")"
+        "$${PYTHON}" scripts/validate_deploy_target.py \
           --target deploy/production-target.env \
           --expect "GCP_PROJECT_ID=${_EXPECTED_PROJECT_ID}" \
           --expect "GCP_REGION=${_REGION}" \
@@ -116,19 +117,20 @@ steps:
           --update-env-vars APP_ENV=production \
           --update-secrets "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
 
-  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     id: "verify-and-rollback"
     entrypoint: "bash"
     args:
       - "-ceu"
       - |
+        PYTHON="$$(command -v python3 || command -v python || echo "$${CLOUDSDK_PYTHON:-/usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3}")"
         url="$$(gcloud run services describe "${_SERVICE}" \
           --project="${PROJECT_ID}" --region="${_REGION}" \
           --format='value(status.url)')"
         if response="$$(curl --fail --silent --show-error \
           --retry 12 --retry-all-errors --retry-delay 5 \
           "$${url}/api/health")" && \
-          python3 -c 'import json,sys; assert json.loads(sys.argv[1]) == {"status":"ok","database":"ok"}' \
+          "$${PYTHON}" -c 'import json,sys; assert json.loads(sys.argv[1]) == {"status":"ok","database":"ok"}' \
             "$${response}"; then
           echo "Healthy production service: $${url}"
           exit 0
