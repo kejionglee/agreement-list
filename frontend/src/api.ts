@@ -194,6 +194,7 @@ export async function deleteView(id: number): Promise<void> {
 export interface DocumentTemplate {
   id: number;
   name: string;
+  category: string;
   file_name: string;
   file_kind: "docx" | "pdf";
   file_size: number;
@@ -232,9 +233,10 @@ export async function uploadDocumentTemplate(name: string, file: File): Promise<
   return request<DocumentTemplate>("/document-templates", { method: "POST", body });
 }
 
-export async function importDocumentTemplates(name: string, file: File): Promise<TemplateImportResult> {
+export async function importDocumentTemplates(name: string, file: File, category = ""): Promise<TemplateImportResult> {
   const body = new FormData();
   body.append("name", name);
+  if (category.trim()) body.append("category", category.trim());
   body.append("file", file);
   return request<TemplateImportResult>("/document-templates/import", { method: "POST", body });
 }
@@ -450,9 +452,9 @@ export function auditDocumentTemplates(agreementId?: number) {
 export function getTemplateEditor(id: number, agreementId?: number) {
   return request<TemplateEditorData>(`/document-templates/${id}/editor${agreementId ? `?agreement_id=${agreementId}` : ""}`);
 }
-export function saveTemplateEditor(id: number, name: string, revision: string, changes: Record<string, string>) {
+export function saveTemplateEditor(id: number, name: string, revision: string, changes: Record<string, string>, category?: string) {
   return request<TemplateEditorData>(`/document-templates/${id}/editor`, {
-    method: "PATCH", body: JSON.stringify({ name, revision, changes }),
+    method: "PATCH", body: JSON.stringify({ name, revision, changes, ...(category !== undefined ? { category } : {}) }),
   });
 }
 

@@ -6,7 +6,8 @@ import { WordTemplateCanvas } from "./WordTemplateCanvas";
 
 const TAG = /\{\{\s*([A-Za-z][A-Za-z0-9_]{0,63})\s*\}\}/g;
 const errorMessage = (e: unknown) => e instanceof Error ? e.message : "Could not complete this action. Please try again.";
-const category = (name: string) => name.startsWith("Tenancy Agreement") ? "Tenancy" : name.startsWith("TNB") ? "TNB" : name.startsWith("PBA") ? "PBA" : "Authorisation";
+const DEFAULT_CATEGORIES = ["Tenancy", "TNB", "PBA", "Authorisation"];
+const templateCategory = (template: DocumentTemplate) => template.category || "Authorisation";
 const fieldName = (key: string) => key.replace(/_/g, " ").replace(/^./, char => char.toUpperCase());
 
 export function TemplateWorkspace() {
@@ -21,6 +22,7 @@ export function TemplateWorkspace() {
   const [group, setGroup] = useState("All");
   const [editor, setEditor] = useState<TemplateEditorData | null>(null);
   const [name, setName] = useState("");
+  const [templateCat, setTemplateCat] = useState("");
   const [changes, setChanges] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<number[]>([]);
   const [activeText, setActiveText] = useState<number | null>(null);
@@ -39,6 +41,7 @@ export function TemplateWorkspace() {
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [showImport, setShowImport] = useState(false);
   const [uploadName, setUploadName] = useState("");
+  const [uploadCategory, setUploadCategory] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [auditRows, setAuditRows] = useState<TemplateAuditRow[] | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -47,7 +50,7 @@ export function TemplateWorkspace() {
   const selection = useRef({ start: 0, end: 0 });
   const inputs = useRef(new Map<number, HTMLTextAreaElement>());
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const dirty = Boolean(editor && (name !== editor.template.name || Object.keys(changes).length));
+  const dirty = Boolean(editor && (name !== editor.template.name || templateCat.trim() !== templateCategory(editor.template) || Object.keys(changes).length));
   const locked = busy || opening;
 
   const load = useCallback(async () => {
@@ -72,7 +75,7 @@ export function TemplateWorkspace() {
     try {
       const data = await getTemplateEditor(template.id);
       if (current !== requestId.current) return;
-      setEditor(data); setName(data.template.name); setChanges({}); setMapping({});
+      setEditor(data); setName(data.template.name); setTemplateCat(templateCategory(data.template)); setChanges({}); setMapping({});
       setSelected([]); setActiveText(null); setMode("edit"); setReview(false);
       setPreviewBlob(null); setShowOptions(false); setAgreementId(undefined); setAgreementInput(""); setUseSample(false);
       window.setTimeout(() => { window.scrollTo({ top: 0 }); titleRef.current?.focus({ preventScroll: true }); }, 0);
@@ -104,7 +107,12 @@ export function TemplateWorkspace() {
     { pattern: /\bcompany\s*\(?\s*(?:owner|landlord)\s*\)?\b/i, pairs: [["landlord", "l_company"], ["landlord_ic", "l_co_no"]] },
   ].flatMap(rule => rule.pattern.test(name) ? rule.pairs.filter(([key]) => keys.includes(key)).map(([key, target]) => ({ key, target })) : []);
   const issues = custom.length + malformed.length + identity.length;
-  const visibleTemplates = templates.filter(template => (group === "All" || category(template.name) === group) && template.name.toLowerCase().includes(search.toLowerCase()));
+  const availableCategories = useMemo(() => {
+    const extras = [...new Set(templates.map(templateCategory).filter(item => !DEFAULT_CATEGORIES.includes(item)))].sort((a, b) => a.localeCompare(b));
+    return [...DEFAULT_CATEGORIES, ...extras];
+  }, [templates]);
+  const activeGroup = group === "All" || availableCategories.includes(group) ? group : "All";
+  const visibleTemplates = templates.filter(template => (activeGroup === "All" || templateCategory(template) === activeGroup) && template.name.toLowerCase().includes(search.toLowerCase()));
   const updateText = (index: number, text: string) => {
     const block = editor?.blocks[index]; if (!block) return;
     setChanges(current => { const next = { ...current }; if (text === block.text) delete next[block.id]; else next[block.id] = text; return next; });
@@ -136,8 +144,8 @@ export function TemplateWorkspace() {
     if (!editor || !dirty || locked) return;
     setBusy(true); setError("");
     try {
-      const result = await saveTemplateEditor(editor.template.id, name.trim(), editor.revision, changes);
-      setEditor(result); setName(result.template.name); setChanges({}); setAuditRows(null);
+      const result = await saveTemplateEditor(editor.template.id, name.trim(), editor.revision, changes, templateCat.trim());
+      setEditor(result); setName(result.template.name); setTemplateCat(templateCategory(result.template)); setChanges({}); setAuditRows(null);
       setTemplates(current => current.map(row => row.id === result.template.id ? result.template : row));
       setNotice("Saved. Future documents will use this template.");
     } catch (e) { setError(errorMessage(e)); }
@@ -155,8 +163,8 @@ export function TemplateWorkspace() {
     event.preventDefault(); if (!uploadFile || busy) return;
     setBusy(true); setError("");
     try {
-      const result = await importDocumentTemplates(uploadName.trim() || uploadFile.name.replace(/\.(docx|doc|zip)$/i, ""), uploadFile);
-      setTemplates(current => [...result.templates, ...current]); setUploadFile(null); setUploadName(""); setShowImport(false); setAuditRows(null);
+      const result = await importDocumentTemplates(uploadName.trim() || uploadFile.name.replace(/\.(docx|doc|zip)$/i, ""), uploadFile, uploadCategory.trim());
+      setTemplates(current => [...result.templates, ...current]); setUploadFile(null); setUploadName(""); setUploadCategory(""); setShowImport(false); setAuditRows(null);
       setNotice(`Added ${result.templates.length} templates.${result.repairs?.length ? ` Automatically repaired: ${result.repairs.map(row => `${row.file_name}: ${row.changes.join("; ")}`).join(" · ")}.` : ""}${result.skipped.length ? ` Skipped: ${result.skipped.map(row => `${row.file_name}: ${row.reason}`).join("; ")}` : ""}`);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
@@ -181,15 +189,15 @@ export function TemplateWorkspace() {
     {notice && <div className="template-feedback" role="status">{notice}<button type="button" aria-label="Dismiss notification" onClick={() => setNotice("")}>×</button></div>}
     {!editor ? <>
       <header className="template-library-heading"><div><p className="template-kicker">Mail merge</p><h2>Choose a template</h2><p>Open the document you want to update. Your Word layout stays visible while you edit.</p></div><button type="button" className="btn btn-outline" disabled={locked} onClick={() => setShowImport(!showImport)} aria-expanded={showImport}>Add template</button></header>
-      {showImport && <form className="template-upload" onSubmit={importFiles}><label>Template name<input name="upload-name" autoComplete="off" placeholder="Optional" value={uploadName} onChange={e => setUploadName(e.target.value)} maxLength={120} disabled={busy} /></label><label>Word document or ZIP pack<input type="file" accept=".docx,.doc,.zip" required disabled={busy} onChange={e => setUploadFile(e.target.files?.[0] ?? null)} /></label><p>Word: up to 15 MB. ZIP: up to 35 MB. Recoverable Word formatting issues are repaired automatically; the import summary lists changes and files needing review.</p><button className="btn btn-primary" disabled={busy || !uploadFile}>{busy ? "Adding…" : "Add to library"}</button></form>}
-      <div className="template-library-tools"><div className="template-categories" aria-label="Template category">{["All", "Tenancy", "TNB", "PBA", "Authorisation"].map(item => <button type="button" key={item} aria-pressed={group === item} onClick={() => setGroup(item)}>{item}</button>)}</div><label><span className="sr-only">Search templates</span><input name="template-search" type="search" autoComplete="off" placeholder="Find a template…" value={search} onChange={e => setSearch(e.target.value)} /></label></div>
+      {showImport && <form className="template-upload" onSubmit={importFiles}><label>Template name<input name="upload-name" autoComplete="off" placeholder="Optional" value={uploadName} onChange={e => setUploadName(e.target.value)} maxLength={120} disabled={busy} /></label><label>Category<input name="upload-category" list="template-category-options" autoComplete="off" placeholder="Auto or custom…" value={uploadCategory} onChange={e => setUploadCategory(e.target.value)} maxLength={60} disabled={busy} /></label><label>Word document or ZIP pack<input type="file" accept=".docx,.doc,.zip" required disabled={busy} onChange={e => setUploadFile(e.target.files?.[0] ?? null)} /></label><p>Word: up to 15 MB. ZIP: up to 35 MB. Recoverable Word formatting issues are repaired automatically; the import summary lists changes and files needing review.</p><button className="btn btn-primary" disabled={busy || !uploadFile}>{busy ? "Adding…" : "Add to library"}</button></form>}
+      <div className="template-library-tools"><div className="template-categories" aria-label="Template category">{["All", ...availableCategories].map(item => <button type="button" key={item} aria-pressed={activeGroup === item} onClick={() => setGroup(item)}>{item}</button>)}</div><label><span className="sr-only">Search templates</span><input name="template-search" type="search" autoComplete="off" placeholder="Find a template…" value={search} onChange={e => setSearch(e.target.value)} /></label></div>
       {opening && <p role="status">Opening document…</p>}
-      <div className="template-library-rows">{loading ? <p className="template-empty" role="status">Loading templates…</p> : !visibleTemplates.length ? <div className="template-empty"><h3>{templates.length ? "No matching templates" : "Add your first template"}</h3><p>{templates.length ? "Try another search or category." : "Upload a Word document to get started."}</p>{error && <button type="button" className="btn btn-outline" onClick={() => void load()}>Retry</button>}</div> : visibleTemplates.map(template => <button type="button" key={template.id} className="template-library-row" disabled={locked} onClick={() => void open(template)}><span className="template-file-symbol" aria-hidden="true">W</span><span className="template-row-name"><strong>{template.name}</strong><small>{category(template.name)} · Word document</small></span><span className="template-open-label">Open <span aria-hidden="true">→</span></span></button>)}</div>
+      <div className="template-library-rows">{loading ? <p className="template-empty" role="status">Loading templates…</p> : !visibleTemplates.length ? <div className="template-empty"><h3>{templates.length ? "No matching templates" : "Add your first template"}</h3><p>{templates.length ? "Try another search or category." : "Upload a Word document to get started."}</p>{error && <button type="button" className="btn btn-outline" onClick={() => void load()}>Retry</button>}</div> : visibleTemplates.map(template => <button type="button" key={template.id} className="template-library-row" disabled={locked} onClick={() => void open(template)}><span className="template-file-symbol" aria-hidden="true">W</span><span className="template-row-name"><strong>{template.name}</strong><small>{templateCategory(template)} · Word document</small></span><span className="template-open-label">Open <span aria-hidden="true">→</span></span></button>)}</div>
       <details className="template-library-audit"><summary>Check fields across the library</summary><p>For template maintenance: find missing mappings or fields that may not match a company or person.</p><button type="button" className="btn btn-outline btn-sm" disabled={scanning || locked || loading} onClick={() => void scan()}>{scanning ? "Checking…" : "Check templates"}</button>{auditRows && <><p>{auditRows.filter(row => row.status !== "mapped").length} of {auditRows.length} templates have items to review.</p><div className="template-audit-results">{auditRows.filter(row => row.status !== "mapped").map(row => <button key={row.id} type="button" disabled={locked} onClick={() => { const template = templates.find(t => t.id === row.id); if (template) void open(template); }}>{row.name}<span>Open to review →</span></button>)}</div></>}</details>
     </> : <>
       <header className="template-document-heading"><button type="button" className="btn btn-ghost btn-sm" onClick={leave} disabled={locked}>← Templates</button><div className="template-document-title"><h2 ref={titleRef} tabIndex={-1}>{name}</h2><span role="status">{dirty ? "Unsaved changes" : "Saved template"}</span></div><button type="button" className="btn btn-primary" disabled={locked || !dirty || !name.trim()} onClick={() => void save()}>{busy ? "Working…" : "Save changes"}</button></header>
       <nav className="template-document-toolbar" aria-label="Document tools"><div className="template-mode"><button type="button" aria-pressed={mode === "edit"} onClick={() => setMode("edit")}>Edit document</button><button type="button" aria-pressed={mode === "preview"} onClick={() => setMode("preview")}>Preview</button></div><div className="template-secondary-tools"><button type="button" className="btn btn-ghost btn-sm" aria-pressed={review} onClick={() => setReview(!review)}>Review fields{issues > 0 && <span className="template-issue-dot" aria-label={`${issues} items to review`} />}</button><label className="template-zoom"><span className="sr-only">Document zoom</span><select aria-label="Document zoom" value={fit ? "fit" : "actual"} onChange={e => setFit(e.target.value === "fit")}><option value="fit">Fit page</option><option value="actual">100%</option></select></label><button type="button" className="btn btn-ghost btn-sm" aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}>More</button></div></nav>
-      {showOptions && <div className="template-options"><label>Template name<input autoComplete="off" name="template-name" value={name} onChange={e => setName(e.target.value)} maxLength={120} disabled={locked} /></label><button type="button" className="btn btn-outline btn-sm" disabled={locked} onClick={() => void download()}>Download saved Word</button><button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={() => { if (dirty) setPending("reload"); else void open(editor.template); }}>Reload saved version</button><button type="button" className="btn btn-ghost btn-sm template-delete" disabled={locked} onClick={() => setPending("delete")}>Delete template</button></div>}
+      {showOptions && <div className="template-options"><label>Template name<input autoComplete="off" name="template-name" value={name} onChange={e => setName(e.target.value)} maxLength={120} disabled={locked} /></label><label>Category<input autoComplete="off" name="template-category" list="template-category-options" placeholder="e.g. Tenancy, TNB, Room Tenancy" value={templateCat} onChange={e => setTemplateCat(e.target.value)} maxLength={60} disabled={locked} /></label><button type="button" className="btn btn-outline btn-sm" disabled={locked} onClick={() => void download()}>Download saved Word</button><button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={() => { if (dirty) setPending("reload"); else void open(editor.template); }}>Reload saved version</button><button type="button" className="btn btn-ghost btn-sm template-delete" disabled={locked} onClick={() => setPending("delete")}>Delete template</button></div>}
       {mode === "preview" && <form className="template-preview-record" onSubmit={e => { e.preventDefault(); const id = agreementInput.trim() ? Number(agreementInput) : undefined; if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) { setError("Enter a valid agreement ID."); return; } setUseSample(false); setAgreementId(id); setPreviewAttempt(n => n + 1); }}><label htmlFor="template-agreement">Fill with agreement</label><input id="template-agreement" name="agreement-id" type="number" min="1" step="1" placeholder="Agreement ID" value={agreementInput} onChange={e => setAgreementInput(e.target.value)} /><button className="btn btn-outline btn-sm" disabled={previewLoading}>Preview agreement</button><button type="button" className="btn btn-outline btn-sm" disabled={previewLoading} onClick={() => { setAgreementId(undefined); setAgreementInput(""); setUseSample(true); setPreviewAttempt(n => n + 1); }}>Use sample data</button><span role="status">{useSample ? "Fictional sample only · nothing is saved. Unfilled details remain visible." : agreementId ? `Showing agreement #${agreementId}. Unfilled details remain visible.` : "Choose an agreement or try sample data."}</span></form>}
       <p className="template-document-instruction">{mode === "edit" ? "Click the wording on the page to edit it. Your original document layout is retained." : "Review the document before saving. Browser pagination may differ slightly from Word."}<span aria-live="polite">{previewLoading ? "Updating preview…" : ""}</span></p>
       {previewError && <div className="alert-error" role="alert">{previewError}<button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewAttempt(n => n + 1)}>Retry preview</button></div>}
@@ -205,6 +213,7 @@ export function TemplateWorkspace() {
         </aside>}
       </div>
     </>}
+    <datalist id="template-category-options">{availableCategories.map(item => <option key={item} value={item} />)}</datalist>
     <ConfirmationDialog open={pending !== null} kicker={pending === "delete" ? "Shared template" : "Unsaved changes"} title={pending === "delete" ? "Delete this template?" : "Discard your unsaved changes?"} description={pending === "delete" ? "This removes the template from the shared library. Existing generated documents are unaffected." : "Your changes have not been saved. Cancel to continue editing, or discard them to continue."} confirmLabel={pending === "delete" ? "Delete template" : "Discard changes"} danger={pending === "delete"} busy={busy} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
   </section>;
 }

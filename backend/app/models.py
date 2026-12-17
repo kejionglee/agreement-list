@@ -41,6 +41,7 @@ class DocumentTemplate(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(120), nullable=False)
+    category = Column(String(60), nullable=True)
     file_name = Column(String(255), nullable=False)
     file_kind = Column(String(20), nullable=False, default="docx", server_default="docx")
     content_type = Column(String(100), nullable=False)

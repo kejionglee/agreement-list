@@ -19,8 +19,9 @@ _COMPANY_TENANT_RE = re.compile(r'\bcompany\s*\(?\s*tenant\s*\)?\b', re.IGNORECA
 _COMPANY_OWNER_RE = re.compile(r'\bcompany\s*\(?\s*(?:owner|landlord)\s*\)?\b', re.IGNORECASE)
 
 
-def revision(data: bytes, name: str) -> str:
-    return hashlib.sha256(name.encode() + b'\0' + data).hexdigest()
+def revision(data: bytes, name: str, category: str = "") -> str:
+    payload = name.encode() + b'\0' + (category.encode() + b'\0' if category else b'') + data
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _paragraph_spans(xml: bytes):

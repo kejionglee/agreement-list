@@ -233,3 +233,35 @@ class TemplateEditorTests(unittest.TestCase):
             self.assertEqual(caught.exception.status_code, 409)
             self.assertEqual(main.audit_document_templates(None, db, None)['templates'][0]['status'], 'mapped')
         engine.dispose()
+
+    def test_template_category_defaults_and_custom_override(self):
+        self.assertEqual(main._default_template_category('4. VA Room Tenancy Agreement (Platinum III-WZY)'), 'Tenancy')
+        self.assertEqual(main._default_template_category('TENANCY AGREEMENT-Owner Company vs Tenant Personal'), 'Tenancy')
+        self.assertEqual(main._default_template_category('TNB-Surat Masuk Awal - Company (Owner) vs Company (Tenant)'), 'TNB')
+        self.assertEqual(main._default_template_category('PBA - Lost Deposit Receipt Letter'), 'PBA')
+        self.assertEqual(main._default_template_category('Tenancy & Utilities - Company Tenant Authorisation'), 'Authorisation')
+
+        engine = create_engine('sqlite:///:memory:')
+        Base.metadata.create_all(engine)
+        data = self.fixture('<w:p><w:r><w:t>{{tenant_name}}</w:t></w:r></w:p>')
+        with Session(engine) as db:
+            template = models.DocumentTemplate(
+                name='4. VA Room Tenancy Agreement', file_name='room.docx', file_kind='docx',
+                content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                file_size=len(data), file_data=data, placeholders_json='["tenant_name"]',
+            )
+            db.add(template); db.commit()
+            loaded = main.get_template_editor(template.id, None, db, None)
+            self.assertEqual(loaded['template']['category'], 'Tenancy')
+            patch_body = schemas.TemplateTextUpdate(
+                name='4. VA Room Tenancy Agreement',
+                category='Room Tenancy',
+                revision=loaded['revision'],
+                changes={},
+            )
+            updated = main.update_template_editor(template.id, patch_body, db, None)
+            self.assertEqual(updated['template']['category'], 'Room Tenancy')
+            self.assertNotEqual(updated['revision'], loaded['revision'])
+            reloaded = main.get_template_editor(template.id, None, db, None)
+            self.assertEqual(reloaded['template']['category'], 'Room Tenancy')
+        engine.dispose()

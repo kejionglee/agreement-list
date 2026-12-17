@@ -446,6 +446,7 @@ def _validate_storage_bounds(model) -> None:
 
 class TemplateTextUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    category: Optional[str] = Field(default=None, max_length=60)
     revision: str = Field(pattern=r'^[a-f0-9]{64}$')
     changes: dict[str, str] = Field(default_factory=dict, max_length=4000)
 
@@ -455,6 +456,14 @@ class TemplateTextUpdate(BaseModel):
         if not value.strip():
             raise ValueError('Template name is required')
         return value.strip()
+
+    @field_validator('category')
+    @classmethod
+    def trim_template_category(cls, value):
+        if value is None:
+            return None
+        cleaned = " ".join(value.split()).strip()
+        return cleaned or None
 
 
 class TemplatePreviewRequest(BaseModel):

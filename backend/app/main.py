@@ -102,12 +102,36 @@ def _safe_docx_name(value: str, fallback: str = "document.docx") -> str:
     return cleaned
 
 
+def _default_template_category(name: str) -> str:
+    lowered = name.casefold()
+    if re.search(r"\btnb\b", lowered):
+        return "TNB"
+    if re.search(r"\bpba\b", lowered):
+        return "PBA"
+    if "tenancy agreement" in lowered:
+        return "Tenancy"
+    return "Authorisation"
+
+
+def _normalize_template_category(value: Optional[str]) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = re.sub(r"\s+", " ", value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 60:
+        raise HTTPException(status_code=422, detail="Template category must be 60 characters or fewer")
+    return cleaned
+
+
 def _template_payload(template: models.DocumentTemplate) -> dict:
     placeholders = document_templates.placeholders_from_json(template.placeholders_json)
     file_kind = getattr(template, "file_kind", None) or "docx"
+    stored_category = getattr(template, "category", None)
     return {
         "id": template.id,
         "name": template.name,
+        "category": stored_category or _default_template_category(template.name),
         "file_name": template.file_name,
         "file_kind": file_kind,
         "file_size": template.file_size,
@@ -491,6 +515,7 @@ def list_document_templates(
     templates = db.query(models.DocumentTemplate).options(load_only(
         models.DocumentTemplate.id,
         models.DocumentTemplate.name,
+        models.DocumentTemplate.category,
         models.DocumentTemplate.file_name,
         models.DocumentTemplate.file_kind,
         models.DocumentTemplate.file_size,
@@ -552,7 +577,7 @@ def get_template_editor(
     try:
         return {
             "template": _template_payload(template),
-            "revision": template_editor.revision(template.file_data, template.name),
+            "revision": template_editor.revision(template.file_data, template.name, template.category or ""),
             "blocks": template_editor.read_blocks(data),
             "audit": template_editor.audit(data, agreement, template.name),
             "values": document_templates.agreement_merge_values(agreement) if agreement is not None else None,
@@ -571,7 +596,7 @@ def preview_template_document(
     template = db.get(models.DocumentTemplate, template_id)
     if template is None:
         raise HTTPException(status_code=404, detail="Document template not found")
-    if template_editor.revision(template.file_data, template.name) != body.revision:
+    if template_editor.revision(template.file_data, template.name, template.category or "") != body.revision:
         raise HTTPException(status_code=409, detail="This template has changed. Reload the saved version before previewing or saving.")
     data = _validate_stored_template(template)
     try:
@@ -604,7 +629,7 @@ def update_template_editor(
         template = db.query(models.DocumentTemplate).filter(models.DocumentTemplate.id == template_id).with_for_update().first()
         if template is None:
             raise HTTPException(status_code=404, detail="Document template not found")
-        if template_editor.revision(template.file_data, template.name) != body.revision:
+        if template_editor.revision(template.file_data, template.name, template.category or "") != body.revision:
             raise HTTPException(status_code=409, detail="Someone changed this template. Keep your draft, reload the latest template, and apply your edits again.")
         data = _validate_stored_template(template)
         try:
@@ -614,18 +639,21 @@ def update_template_editor(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         _ensure_template_capacity(db, incoming_count=0, incoming_bytes=len(edited) - template.file_size)
         template.name = body.name
+        if "category" in body.model_fields_set:
+            template.category = body.category
         template.file_data = edited
         template.file_size = len(edited)
         template.placeholders_json = document_templates.placeholders_to_json(placeholders)
         db.commit()
         db.refresh(template)
-    return {"template": _template_payload(template), "revision": template_editor.revision(edited, template.name),
+    return {"template": _template_payload(template), "revision": template_editor.revision(edited, template.name, template.category or ""),
             "blocks": template_editor.read_blocks(edited), "audit": template_editor.audit(edited, template_name=template.name), "values": None}
 
 
 @app.post("/api/document-templates", status_code=201)
 async def upload_document_template(
     name: str = Form(...),
+    category: str = Form(""),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
@@ -635,6 +663,7 @@ async def upload_document_template(
         raise HTTPException(status_code=422, detail="Template name cannot be blank")
     if len(display_name) > 120:
         raise HTTPException(status_code=422, detail="Template name must be 120 characters or fewer")
+    custom_category = _normalize_template_category(category)
     original_name = file.filename or "template.docx"
     if not original_name.lower().endswith((".docx", ".doc")):
         raise HTTPException(status_code=415, detail="Upload a Microsoft Word .docx or .doc file")
@@ -649,6 +678,7 @@ async def upload_document_template(
 
     template = models.DocumentTemplate(
         name=display_name,
+        category=custom_category,
         file_name=_safe_docx_name(original_name + "x" if original_name.lower().endswith(".doc") else original_name, "template.docx"),
         file_kind="docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -669,6 +699,7 @@ async def upload_document_template(
 async def import_document_templates(
     file: UploadFile = File(...),
     name: str = Form(""),
+    category: str = Form(""),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
@@ -695,6 +726,7 @@ async def import_document_templates(
     pack_name = re.sub(r"\s+", " ", name).strip()
     if len(pack_name) > 120:
         raise HTTPException(status_code=422, detail="Template or pack name must be 120 characters or fewer")
+    custom_category = _normalize_template_category(category)
 
     try:
         repairs = []
@@ -739,6 +771,7 @@ async def import_document_templates(
         )
         template = models.DocumentTemplate(
             name=display_name,
+            category=custom_category,
             file_name=stored_name,
             file_kind=kind,
             content_type=content_type,
