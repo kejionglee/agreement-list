@@ -88,6 +88,7 @@ class Agreement(Base):
     tenant_agent_fee = Column(Numeric(15, 2), nullable=True)
     tenant_stamping_fee = Column(Numeric(15, 2), nullable=True)
     tenant_job = Column(String(255), nullable=True)
+    tenant_employer = Column(String(255), nullable=True)
     tenant_booking_fee = Column(Numeric(15, 2), nullable=True)
     tenant_outstanding = Column(Numeric(15, 2), nullable=True)
     demised_premises = Column(Text, nullable=True)  # full text (legacy / display)

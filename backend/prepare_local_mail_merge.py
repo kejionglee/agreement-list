@@ -296,7 +296,7 @@ def _native_results_from_paragraph(paragraph: bytes) -> dict[str, set[str]]:
             continue
         value = "".join(
             document_templates._decode_xml_text(node.group("content"))
-            for node in document_templates._TEXT_RE.finditer(simple.group("body"))
+            for node in document_templates._TEXT_RE.finditer(simple.group("body") or b"")
         ).strip()
         if value:
             results.setdefault(key, set()).add(value)
@@ -316,7 +316,7 @@ def _native_results_from_paragraph(paragraph: bytes) -> dict[str, set[str]]:
             continue
         if state == "instruction":
             instruction_parts.extend(
-                document_templates._decode_xml_text(node.group("content"))
+                document_templates._decode_xml_text(node.group("content") or b"")
                 for node in document_templates._INSTR_TEXT_RE.finditer(run_xml)
             )
             if field_type == "separate":

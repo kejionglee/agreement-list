@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app import models, schemas
 from app.duration import resolve_tenant_duration
+from app.payments import calculate_outstanding
 from app.party_identity import (
     active_party_name,
     identity_normalization_updates,
@@ -85,6 +86,7 @@ _TEXT_COLS = [
     models.Agreement.tenant_race,
     models.Agreement.tenant_nationality,
     models.Agreement.tenant_job,
+    models.Agreement.tenant_employer,
     models.Agreement.demised_premises,
     models.Agreement.demised_type,
     models.Agreement.demised_block_building,
@@ -337,8 +339,9 @@ def get_distinct_tenants(db: Session) -> list[dict]:
             "tenant_agent_fee": r.tenant_agent_fee,
             "tenant_stamping_fee": r.tenant_stamping_fee,
             "tenant_job": r.tenant_job,
+            "tenant_employer": r.tenant_employer,
             "tenant_booking_fee": r.tenant_booking_fee,
-            "tenant_outstanding": r.tenant_outstanding,
+            "tenant_outstanding": calculate_outstanding(r),
             "pba": r.pba,
             "meter": r.meter,
             "tenant_bank": r.tenant_bank,
@@ -608,6 +611,7 @@ def create_agreement(db: Session, data: schemas.AgreementCreate) -> models.Agree
     values = data.model_dump()
     values.update(identity_normalization_updates(values))
     values.update(_financial_values(values))
+    values["tenant_outstanding"] = calculate_outstanding(values)
     schemas.AgreementStorageValidation.model_validate({"values": values})
     obj = models.Agreement(**values)
     db.add(obj)
@@ -628,7 +632,7 @@ def update_agreement(
     # also changing an authoritative financial input that triggers recalculation.
     requested_updates = {
         key: value for key, value in patch.items()
-        if key not in _DERIVED_FINANCIAL_FIELDS
+        if key not in _DERIVED_FINANCIAL_FIELDS and key != "tenant_outstanding"
     }
 
     for attempt in range(_UPDATE_RETRIES):
@@ -674,6 +678,7 @@ def update_agreement(
             schemas.AgreementMergedValidation.model_validate(cross_values)
 
         updates = {**requested_updates, **identity_updates}
+        updates["tenant_outstanding"] = calculate_outstanding(merged)
         if date_changed:
             years, months = resolve_tenant_duration(
                 merged.get("start_date"),

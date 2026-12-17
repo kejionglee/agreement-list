@@ -29,7 +29,7 @@ TENANT_FIELDS = [
     "tenant", "tenant_rep_name", "tenant_rep_ic", "tenant_company",
     "tenant_address", "tenant_phone", "tenant_email", "tenant_emergency_phone",
     "tenant_emergency_name", "tenant_emergency_relationship", "tenant_race",
-    "tenant_nationality", "tenant_job", "tenant_bank", "tenant_b_no",
+    "tenant_nationality", "tenant_job", "tenant_employer", "tenant_bank", "tenant_b_no",
 ]
 
 

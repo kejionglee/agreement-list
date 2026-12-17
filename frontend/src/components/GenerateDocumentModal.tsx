@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { generateAgreementDocument, listDocumentTemplates } from "../api";
-import type { DocumentTemplate } from "../api";
+import { generateAgreementDocument, getTemplateEditor, listDocumentTemplates } from "../api";
+import type { DocumentTemplate, TemplateAudit } from "../api";
 import type { Agreement } from "../types";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { useModalDialog } from "./modalA11y";
@@ -50,6 +50,9 @@ export function GenerateDocumentModal({ agreement, onClose, onGenerated, onManag
   const [templateDrafts, setTemplateDrafts] = useState<Record<number, Record<string, string>>>({});
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [fieldAudit, setFieldAudit] = useState<TemplateAudit | null>(null);
+  const [checkingFields, setCheckingFields] = useState(false);
+  const [fieldAuditError, setFieldAuditError] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [pendingCloseAction, setPendingCloseAction] = useState<"close" | "manage" | null>(null);
@@ -86,6 +89,17 @@ export function GenerateDocumentModal({ agreement, onClose, onGenerated, onManag
   }, []);
 
   useEffect(() => { void loadTemplates(); }, [loadTemplates]);
+  useEffect(() => {
+    let cancelled = false;
+    setFieldAudit(null); setFieldAuditError("");
+    if (!templateId) { setCheckingFields(false); return; }
+    setCheckingFields(true);
+    getTemplateEditor(templateId, agreement.id).then(result => {
+      if (!cancelled) setFieldAudit(result.audit);
+    }).catch(error => { if (!cancelled) setFieldAuditError(error instanceof Error ? error.message : "Field check failed"); })
+      .finally(() => { if (!cancelled) setCheckingFields(false); });
+    return () => { cancelled = true; };
+  }, [templateId, agreement.id]);
 
   useEffect(() => {
     if (!hasCustomDrafts) return;
@@ -131,7 +145,7 @@ export function GenerateDocumentModal({ agreement, onClose, onGenerated, onManag
 
   const generate = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedTemplate || generating) return;
+    if (!selectedTemplate || generating || checkingFields) return;
     setGenerating(true);
     setGenerateError(null);
     try {
@@ -213,11 +227,20 @@ export function GenerateDocumentModal({ agreement, onClose, onGenerated, onManag
                       <span>{selectedTemplate.file_name}</span>
                     </div>
                     <div className="document-template-stats">
-                      <span><strong>{selectedTemplate.placeholders.length - selectedTemplate.custom_placeholders.length}</strong> auto-filled</span>
+                      <span><strong>{selectedTemplate.placeholders.length - selectedTemplate.custom_placeholders.length}</strong> linked fields</span>
                       <span><strong>{selectedTemplate.custom_placeholders.length}</strong> custom</span>
                     </div>
                   </div>
                 )}
+
+                {checkingFields && <p role="status">Checking agreement fields…</p>}
+                {fieldAuditError && <div className="merge-review-warning" role="alert">Could not check fields: {fieldAuditError}. Review the template before generating.</div>}
+                {fieldAudit && ((fieldAudit.missing_values?.length ?? 0) > 0 || (fieldAudit.identity_warnings?.length ?? 0) > 0 || (fieldAudit.malformed_tags?.length ?? 0) > 0) && <div className="merge-review-warning" role="status">
+                  <strong>Review fields before generating</strong>
+                  {!!fieldAudit.missing_values?.length && <p>These fields are blank for this agreement: {fieldAudit.missing_values.map(fieldLabel).join(", ")}. Check the record and the personal/company template variant.</p>}
+                  {!!fieldAudit.identity_warnings?.length && <p>This company template contains personal identity fields. Review the mappings in Mail merge.</p>}
+                  {!!fieldAudit.malformed_tags?.length && <p>Malformed tags will not merge. Correct them in the template editor.</p>}
+                </div>}
 
                 {selectedTemplate && selectedTemplate.custom_placeholders.length > 0 && (
                   <fieldset className="custom-merge-fields">
@@ -257,7 +280,7 @@ export function GenerateDocumentModal({ agreement, onClose, onGenerated, onManag
             <div className="document-output-note">Downloads as an editable .docx with the uploaded layout preserved.</div>
             <div className="modal-actions-buttons">
               <button type="button" className="btn btn-ghost" onClick={() => requestClose("close")} disabled={generating}>Cancel</button>
-              <button type="submit" className="btn btn-primary" disabled={!selectedTemplate || generating || loading}>
+              <button type="submit" className="btn btn-primary" disabled={!selectedTemplate || generating || loading || checkingFields}>
                 {generating ? "Generating…" : "Generate Word document"}
               </button>
             </div>

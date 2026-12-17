@@ -5,6 +5,7 @@ from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator, model_validator
 
 from app.duration import resolve_tenant_duration
+from app.payments import calculate_outstanding
 from app.party_identity import apply_identity_normalization
 
 
@@ -15,7 +16,7 @@ _STRING_MAX_LENGTHS = {
     "tenant_company": 255, "tenant_co_no": 100, "tenant_rep_name": 255,
     "tenant_rep_ic": 50, "tenant_emergency_phone": 50,
     "tenant_emergency_name": 255, "tenant_emergency_relationship": 100,
-    "tenant_race": 100, "tenant_nationality": 100, "tenant_job": 255,
+    "tenant_race": 100, "tenant_nationality": 100, "tenant_job": 255, "tenant_employer": 255,
     "demised_type": 50, "demised_block_building": 255,
     "demised_unit_level": 100, "demised_street": 255, "demised_city": 100,
     "demised_state": 100, "demised_postcode": 20, "authorised_name": 255,
@@ -163,6 +164,7 @@ class AgreementBase(BaseModel):
     tenant_agent_fee: Optional[Decimal] = None
     tenant_stamping_fee: Optional[Decimal] = None
     tenant_job: Optional[str] = None
+    tenant_employer: Optional[str] = None
     tenant_booking_fee: Optional[Decimal] = None
     tenant_outstanding: Optional[Decimal] = None
     demised_premises: Optional[str] = None
@@ -352,6 +354,7 @@ class AgreementResponse(AgreementBase):
 
     @model_validator(mode="after")
     def include_calculated_duration(self):
+        self.tenant_outstanding = calculate_outstanding(self)
         # Historical rows can contain values in both identity branches. API
         # responses expose only the branch selected by the canonical party type.
         apply_identity_normalization(self)
@@ -439,3 +442,23 @@ def _validate_storage_bounds(model) -> None:
         value = get_value(field_name)
         if value is not None and value > 2_147_483_647:
             raise ValueError(f"{field_name} exceeds the database integer range")
+
+
+class TemplateTextUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    changes: dict[str, str] = Field(default_factory=dict, max_length=4000)
+
+    @field_validator('name')
+    @classmethod
+    def trim_template_name(cls, value):
+        if not value.strip():
+            raise ValueError('Template name is required')
+        return value.strip()
+
+
+class TemplatePreviewRequest(BaseModel):
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    changes: dict[str, str] = Field(default_factory=dict, max_length=4000)
+    agreement_id: Optional[int] = Field(default=None, ge=1)
+    use_sample: bool = False

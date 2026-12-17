@@ -11,6 +11,10 @@ RUN VITE_GOOGLE_MAPS_API_KEY="${MAPS_BROWSER_VALUE}" npm run build
 FROM python:3.12-slim
 WORKDIR /app
 
+# Legacy Word conversion runs with macros disabled, no network, and resource limits.
+RUN apt-get update && apt-get install -y --no-install-recommends libreoffice-writer libseccomp2 fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

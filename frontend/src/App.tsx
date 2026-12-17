@@ -30,7 +30,8 @@ import {
   COLUMN_LABELS, CURRENCY_COLS, PCT_COLS, DATE_COLS,
   SORTABLE_COLS, FORM_GROUPS,
 } from "./types";
-import { AddressAutocomplete } from "./components/AddressAutocomplete";
+import { FormSection } from "./components/FormSection";
+import { PropertyFields } from "./components/PropertyFields";
 import { SearchableSelect } from "./components/SearchableSelect";
 import { ColumnFilter } from "./components/ColumnFilter";
 import { TemplateWorkspace } from "./components/TemplateWorkspace";
@@ -48,7 +49,7 @@ const ALL_COLUMNS = [
   "tenant_emergency_name", "tenant_emergency_relationship", "tenant_race",
   "tenant_nationality", "tenant_duration_months", "tenant_duration_years",
   "tenant_rental", "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
-  "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_booking_fee",
+  "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer", "tenant_booking_fee",
   "tenant_outstanding", "pba", "meter", "tenant_bank", "tenant_b_no",
   "demised_premises", "demised_type", "demised_block_building", "demised_unit_level",
   "demised_street", "demised_city", "demised_state", "demised_postcode",
@@ -62,7 +63,7 @@ const ALL_COLUMNS = [
 ] as const;
 
 const DEFAULT_VISIBLE = new Set([
-  "_status", "id", "demised_premises", "rent_or_sale", "landlord", "tenant",
+  "_status", "id", "demised_premises", "rent_or_sale", "landlord", "tenant", "tenant_company",
   "start_date", "end_date", "total_receivable", "year", "month",
 ]);
 
@@ -79,7 +80,7 @@ const TENANT_PARTY_FIELDS = [
   "tenant_emergency_name", "tenant_emergency_relationship", "tenant_race", "tenant_nationality",
   "tenant_duration_months", "tenant_duration_years", "tenant_rental", "tenant_deposit",
   "tenant_utilities_deposit", "tenant_key_deposit", "tenant_agent_fee", "tenant_stamping_fee",
-  "tenant_job", "tenant_booking_fee", "tenant_outstanding", "pba", "meter", "tenant_bank", "tenant_b_no",
+  "tenant_job", "tenant_employer", "tenant_booking_fee", "tenant_outstanding", "pba", "meter", "tenant_bank", "tenant_b_no",
 ] as const;
 
 const CLONED_TENANT_FINANCIAL_FIELDS = [
@@ -89,6 +90,7 @@ const CLONED_TENANT_FINANCIAL_FIELDS = [
 
 const RENT_MULTIPLIER_COLS = new Set(["seller_pct", "buyer_pct"]);
 const SERVER_DERIVED_FIELDS = new Set([
+  "tenant_outstanding",
   "tenant_duration_months", "tenant_duration_years", "listed_com", "owner_com",
   "tenant_comm", "total_receivable", "inland_amt", "agent_amt",
 ]);
@@ -240,6 +242,14 @@ function calculateTenantDuration(startValue: unknown, endValue: unknown): Tenant
 }
 
 
+function calculateOutstanding(form: Record<string, string | number | null>): string {
+  const charges = ["tenant_rental", "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit", "tenant_agent_fee", "tenant_stamping_fee"];
+  const inputs = [...charges, "tenant_booking_fee"];
+  if (inputs.every((key) => form[key] == null || form[key] === "")) return "";
+  const cents = (key: string) => Math.round(Number(form[key] || 0) * 100);
+  return ((charges.reduce((sum, key) => sum + cents(key), 0) - cents("tenant_booking_fee")) / 100).toFixed(2);
+}
+
 function agreementToForm(a: Agreement | null): Record<string, string | number | null> {
   if (!a) {
     const empty = emptyRecord();
@@ -295,6 +305,7 @@ function formToCreate(form: Record<string, string | number | null>): AgreementCr
     create.tenant_rep_name = null;
     create.tenant_rep_ic = null;
   }
+  create.tenant_outstanding = calculateOutstanding(form) || null;
   return create;
 }
 
@@ -716,8 +727,6 @@ export default function App() {
   const [tenantPartyError, setTenantPartyError] = useState<string | null>(null);
   const [selectedLandlordIdx, setSelectedLandlordIdx] = useState<string>("");
   const [selectedTenantIdx, setSelectedTenantIdx] = useState<string>("");
-  const [premisesSearchQuery, setPremisesSearchQuery] = useState("");
-  const [mapsLoadError, setMapsLoadError] = useState(false);
   const [formDirty, setFormDirty] = useState(false);
   const [pbbPreviousValues, setPbbPreviousValues] = useState<PbbPreviousValues | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -962,7 +971,15 @@ export default function App() {
       }
       if (prefs.visible_cols) {
         const cleaned = prefs.visible_cols.filter((c) => (ALL_COLUMNS as readonly string[]).includes(c));
-        if (cleaned.length) setVisibleCols(new Set(cleaned));
+        if (cleaned.length) {
+          const visible = new Set(cleaned);
+          // Upgrade the previous default layout while preserving custom views.
+          const previousDefault = [...DEFAULT_VISIBLE].filter((column) => column !== "tenant_company");
+          if (visible.size === previousDefault.length && previousDefault.every((column) => visible.has(column))) {
+            visible.add("tenant_company");
+          }
+          setVisibleCols(visible);
+        }
       }
       if (prefs.col_widths) {
         setColWidths(prefs.col_widths);
@@ -1309,7 +1326,6 @@ export default function App() {
     formDirtyRef.current = false;
     setSelectedLandlordIdx("");
     setSelectedTenantIdx("");
-    setPremisesSearchQuery("");
     void loadPartyOptions();
   };
   const openEdit = async (a: Agreement) => {
@@ -1332,7 +1348,6 @@ export default function App() {
       formDirtyRef.current = false;
       setSelectedLandlordIdx("");
       setSelectedTenantIdx("");
-      setPremisesSearchQuery("");
       void loadPartyOptions();
     } catch (error) {
       if (requestId !== editRequestRef.current || getToken() !== sessionToken || isSessionChangedError(error)) return;
@@ -1376,7 +1391,6 @@ export default function App() {
     formDirtyRef.current = false;
     setSelectedLandlordIdx("");
     setSelectedTenantIdx("");
-    setPremisesSearchQuery("");
     void loadPartyOptions();
   };
   const closeModal = () => {
@@ -1387,8 +1401,6 @@ export default function App() {
     setFormError(null);
     setSelectedLandlordIdx("");
     setSelectedTenantIdx("");
-    setPremisesSearchQuery("");
-    setMapsLoadError(false);
     setFormDirty(false);
     formDirtyRef.current = false;
     setConfirmDiscard(false);
@@ -1483,6 +1495,7 @@ export default function App() {
         tenant_race: p.tenant_race ?? null,
         tenant_nationality: p.tenant_nationality ?? null,
         tenant_job: p.tenant_job ?? null,
+        tenant_employer: p.tenant_employer ?? null,
         tenant_bank: p.tenant_bank ?? null,
         tenant_b_no: p.tenant_b_no ?? null,
         // Terms and balances belong to the new agreement, not the reusable
@@ -1930,8 +1943,6 @@ export default function App() {
     setTenantPartyError(null);
     setSelectedLandlordIdx("");
     setSelectedTenantIdx("");
-    setPremisesSearchQuery("");
-    setMapsLoadError(false);
     setFilterYear("");
     setFilterMonth("");
     setFilterRentOrSale("");
@@ -2050,7 +2061,7 @@ export default function App() {
       </header>
 
       <main id="main-content" tabIndex={-1}>
-      <section className="workspace-heading">
+      {view !== "templates" && <section className="workspace-heading">
         <div>
           <p className="workspace-eyebrow">{view === "list" ? "Portfolio" : view === "report" ? "Performance" : "Document studio"}</p>
           <h2>{view === "list" ? "Agreements" : view === "report" ? "Monthly reports" : "Mail merge"}</h2>
@@ -2067,7 +2078,7 @@ export default function App() {
             <IconPlus /> New agreement
           </button>
         )}
-      </section>
+      </section>}
 
       {notice && <div className="toast" role="status" aria-live="polite">{notice}</div>}
 
@@ -2895,71 +2906,18 @@ export default function App() {
               </nav>
               {formError && (
                 <div
-                  className="alert alert-error"
-                  style={{ marginBottom: "1rem" }}
+                  className="alert alert-error form-body-error"
                   role="alert"
                   aria-live="assertive"
                 >
                   {formError}
                 </div>
               )}
-              {mapsLoadError && (
-                <div className="alert alert-warning" style={{ marginBottom: "1rem" }} role="status">
-                  Google Maps suggestions are unavailable. The address typed below will be saved as the demised premises.
-                </div>
-              )}
-              {/* 1. Demised Premises */}
-              <fieldset id="form-property" className="form-section">
-                <legend>Demised Premises</legend>
-                <div className="form-grid">
-                  <label style={{ gridColumn: "1 / -1" }}>
-                    <span className="field-label">{mapsLoadError ? "Property address (manual entry)" : "Search premises address (Google Maps)"}</span>
-                    <AddressAutocomplete
-                      value={mapsLoadError ? String(form.demised_premises ?? "") : premisesSearchQuery}
-                      onChange={setPremisesSearchQuery}
-                      onManualChange={(value) => updateFormField("demised_premises", value || null)}
-                      onLoadError={() => setMapsLoadError(true)}
-                      onStructuredChange={(fields) => {
-                        updateFormField("demised_block_building", null);
-                        updateFormField("demised_street", fields.street ?? null);
-                        updateFormField("demised_unit_level", fields.unitLevel ?? null);
-                        updateFormField("demised_city", fields.city ?? null);
-                        updateFormField("demised_state", fields.state ?? null);
-                        updateFormField("demised_postcode", fields.postcode ?? null);
-                        if (fields.full) updateFormField("demised_premises", fields.full);
-                        setPremisesSearchQuery("");
-                      }}
-                      placeholder="Search with Google Maps to auto-fill street, city, state, postcode"
-                      fallbackPlaceholder="Enter the full property address"
-                    />
-                  </label>
-                  {(["demised_type", "demised_block_building", "demised_unit_level", "demised_street", "demised_city", "demised_state", "demised_postcode", "demised_premises"] as const).map((key) => (
-                    <label key={key}>
-                      <span className="field-label">{COLUMN_LABELS[key] ?? key}</span>
-                      {TEXTAREA_COLS.has(key) ? (
-                        <textarea value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)} />
-                      ) : key === "demised_type" ? (
-                        <select value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)}>
-                          <option value="">Select...</option>
-                          <option value="Shop">Shop</option>
-                          <option value="Office">Office</option>
-                          <option value="Unit">Unit</option>
-                          <option value="Land">Land</option>
-                          <option value="Warehouse">Warehouse</option>
-                          <option value="Other">Other</option>
-                        </select>
-                      ) : (
-                        <input type="text" value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)} />
-                      )}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+              <PropertyFields form={form} onChange={updateFormField} />
 
               {/* 2. Agreement Dates & Type (rendered from FORM_GROUPS, will appear first in the rest) */}
               {FORM_GROUPS.filter((g) => g.label === "Agreement Dates & Type").map((group) => (
-                <fieldset id="form-basics" key={group.label} className="form-section">
-                  <legend>{group.label}</legend>
+                <FormSection id="form-basics" key={group.label} title={group.label}>
                   <div className="form-grid">
                     {group.cols.map((key) => {
                       const isAutoCalc = ["total_receivable", "inland_amt", "agent_amt"].includes(key);
@@ -2999,13 +2957,12 @@ export default function App() {
                       );
                     })}
                   </div>
-                </fieldset>
+                </FormSection>
               ))}
 
               {/* 3. Landlord / Owner */}
-              <fieldset id="form-landlord" className="form-section">
-                <legend>Landlord / Owner</legend>
-                <div className="form-grid" style={{ marginBottom: "0.75rem" }}>
+              <FormSection id="form-landlord" title="Landlord / Owner">
+                <div className="form-grid party-selection-grid">
                   <label>
                     <span className="field-label">Type</span>
                     <select
@@ -3016,7 +2973,7 @@ export default function App() {
                       <option value="company">Company</option>
                     </select>
                   </label>
-                  <label style={{ gridColumn: "1 / -1" }}>
+                  <label className="party-selection-search">
                     <span className="field-label">Select existing landlord</span>
                     <SearchableSelect<LandlordParty>
                       placeholder="Type to search landlord..."
@@ -3057,7 +3014,7 @@ export default function App() {
                     <label><span className="field-label">Rep. IC</span><input type="text" value={form.landlord_rep_ic ?? ""} onChange={(e) => updateFormField("landlord_rep_ic", e.target.value || null)} /></label>
                   </div>
                 )}
-                <div className="form-grid" style={{ marginTop: "0.75rem" }}>
+                <div className="form-grid">
                   <label style={{ gridColumn: "1 / -1" }}>
                     <span className="field-label">Address</span>
                     <textarea
@@ -3072,7 +3029,7 @@ export default function App() {
                   <label><span className="field-label">Owner Bank</span><input type="text" value={form.bank ?? ""} onChange={(e) => updateFormField("bank", e.target.value || null)} /></label>
                   <label><span className="field-label">Owner Account</span><input type="text" value={form.account_no ?? ""} onChange={(e) => updateFormField("account_no", e.target.value || null)} /></label>
                 </div>
-                <div className="fin-subsection" style={{ marginTop: "0.75rem" }}>
+                <div className="fin-subsection">
                   <p className="fin-subsection-title">Alternate Owner</p>
                   <div className="form-grid">
                     <label><span className="field-label">Alt. Owner</span><input type="text" value={form.alternate_owner ?? ""} onChange={(e) => updateFormField("alternate_owner", e.target.value || null)} /></label>
@@ -3081,12 +3038,11 @@ export default function App() {
                     <label><span className="field-label">Alt. Owner Account</span><input type="text" value={form.a_owner_bank_ac ?? ""} onChange={(e) => updateFormField("a_owner_bank_ac", e.target.value || null)} /></label>
                   </div>
                 </div>
-              </fieldset>
+              </FormSection>
 
               {/* 4. Tenant / Buyer */}
-              <fieldset id="form-tenant" className="form-section">
-                <legend>Tenant / Buyer</legend>
-                <div className="form-grid" style={{ marginBottom: "0.75rem" }}>
+              <FormSection id="form-tenant" title="Tenant / Buyer">
+                <div className="form-grid party-selection-grid">
                   <label>
                     <span className="field-label">Type</span>
                     <select value={String(form.tenant_type ?? "personal")} onChange={(e) => updateFormField("tenant_type", e.target.value || null)}>
@@ -3094,7 +3050,7 @@ export default function App() {
                       <option value="company">Company</option>
                     </select>
                   </label>
-                  <label style={{ gridColumn: "1 / -1" }}>
+                  <label className="party-selection-search">
                     <span className="field-label">Select existing tenant / buyer</span>
                     <SearchableSelect<TenantParty>
                       placeholder="Type to search tenant / buyer..."
@@ -3129,13 +3085,13 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="form-grid">
-                    <label><span className="field-label">T. Company</span><input type="text" value={form.tenant_company ?? ""} onChange={(e) => updateFormField("tenant_company", e.target.value || null)} /></label>
+                    <label><span className="field-label">Tenant Company</span><input type="text" value={form.tenant_company ?? ""} onChange={(e) => updateFormField("tenant_company", e.target.value || null)} /></label>
                     <label><span className="field-label">T. Co No</span><input type="text" value={form.tenant_co_no ?? ""} onChange={(e) => updateFormField("tenant_co_no", e.target.value || null)} /></label>
                     <label><span className="field-label">Rep. Name</span><input type="text" value={form.tenant_rep_name ?? ""} onChange={(e) => updateFormField("tenant_rep_name", e.target.value || null)} /></label>
                     <label><span className="field-label">Rep. IC</span><input type="text" value={form.tenant_rep_ic ?? ""} onChange={(e) => updateFormField("tenant_rep_ic", e.target.value || null)} /></label>
                   </div>
                 )}
-                <div className="fin-subsection" style={{ marginTop: "1rem" }}>
+                <div className="fin-subsection">
                   <p className="fin-subsection-title">Personal &amp; Contact Details</p>
                   <div className="form-grid">
                     <label style={{ gridColumn: "1 / -1" }}>
@@ -3149,7 +3105,7 @@ export default function App() {
                     </label>
                     <label><span className="field-label">Phone</span><input type="tel" value={form.tenant_phone ?? ""} onChange={(e) => updateFormField("tenant_phone", e.target.value || null)} /></label>
                     <label><span className="field-label">Email</span><input type="email" value={form.tenant_email ?? ""} onChange={(e) => updateFormField("tenant_email", e.target.value || null)} /></label>
-                    {(["tenant_race", "tenant_nationality", "tenant_job"] as const).map((key) => (
+                    {(["tenant_race", "tenant_nationality", "tenant_job", "tenant_employer"] as const).map((key) => (
                       <label key={key}>
                         <span className="field-label">{COLUMN_LABELS[key]}</span>
                         <input type="text" value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)} />
@@ -3182,9 +3138,10 @@ export default function App() {
                       </label>
                     ))}
                     {(["tenant_rental", "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit", "tenant_agent_fee", "tenant_stamping_fee", "tenant_booking_fee", "tenant_outstanding"] as const).map((key) => (
-                      <label key={key}>
-                        <span className="field-label">{COLUMN_LABELS[key]}</span>
-                        <input type="number" step="0.01" inputMode="decimal" value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)} />
+                      <label key={key} className={key === "tenant_outstanding" ? "auto-calc" : undefined}>
+                        <span className="field-label">{COLUMN_LABELS[key]}{key === "tenant_outstanding" && <span className="auto-tag">auto</span>}</span>
+                        <input type="number" step="0.01" inputMode="decimal" value={key === "tenant_outstanding" ? calculateOutstanding(form) : form[key] ?? ""} readOnly={key === "tenant_outstanding"} aria-readonly={key === "tenant_outstanding"} onChange={(e) => updateFormField(key, e.target.value || null)} />
+                        {key === "tenant_outstanding" && <small>Rental + deposits + agent fee + stamping fee − booking fee</small>}
                       </label>
                     ))}
                   </div>
@@ -3198,15 +3155,14 @@ export default function App() {
                     <label><span className="field-label">Tenant Bank No</span><input type="text" value={form.tenant_b_no ?? ""} onChange={(e) => updateFormField("tenant_b_no", e.target.value || null)} /></label>
                   </div>
                 </div>
-              </fieldset>
+              </FormSection>
 
               {/* 5. Authorised Person */}
               {FORM_GROUPS.filter((g) => g.label === "Authorised Person").map((group) => (
-                <fieldset id="form-authorised" key={group.label} className="form-section">
-                  <legend>{group.label}</legend>
+                <FormSection id="form-authorised" key={group.label} title={group.label}>
                   <div className="form-grid">
                     {group.cols.map((key) => (
-                      <label key={key}>
+                      <label key={key} className={TEXTAREA_COLS.has(key) ? "form-field-full" : undefined}>
                         <span className="field-label">{COLUMN_LABELS[key] ?? key}</span>
                         {TEXTAREA_COLS.has(key) ? (
                           <textarea value={form[key] ?? ""} onChange={(e) => updateFormField(key, e.target.value || null)} />
@@ -3216,12 +3172,11 @@ export default function App() {
                       </label>
                     ))}
                   </div>
-                </fieldset>
+                </FormSection>
               ))}
 
               {/* 6. Financials — split into clear sub-sections */}
-              <fieldset id="form-financials" className="form-section">
-                <legend>Financials</legend>
+              <FormSection id="form-financials" title="Financials">
 
                 {/* Close period */}
                 <div className="fin-subsection">
@@ -3494,7 +3449,7 @@ export default function App() {
                   })()}
                   </div>
                 </div>
-              </fieldset>
+              </FormSection>
 
             </div>
             <div className="modal-actions">

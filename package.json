@@ -7,7 +7,8 @@
     "dev": "concurrently \"uvicorn app.main:app --reload --app-dir backend\" \"npm run dev --prefix frontend\"",
     "build": "npm run build --prefix frontend",
     "test:backend": "cd backend && .venv/bin/python -m unittest discover -s tests -v",
-    "test": "npm run build && npm run test:backend"
+    "test": "npm run build && npm run test:frontend && npm run test:backend",
+    "test:frontend": "npm run test --prefix frontend"
   },
   "keywords": [],
   "author": "",

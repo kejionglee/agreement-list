@@ -138,7 +138,7 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
 
         document_templates.validate_docx(data)
 
-    def test_rejects_every_native_field_except_standalone_mergefield(self):
+    def test_rejects_active_native_fields(self):
         unsafe_instructions = (
             "DDEAUTO cmd /c calc",
             'INCLUDEPICTURE "https://tracker.example/pixel.png"',
@@ -146,8 +146,6 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
             'LINK Excel.Sheet.8 "remote.xlsx"',
             "DATABASE SELECT * FROM secrets",
             'HYPERLINK "https://phishing.example"',
-            "PAGE",
-            "NUMPAGES \\* MERGEFORMAT",
         )
         for instruction in unsafe_instructions:
             with self.subTest(instruction=instruction):
@@ -368,6 +366,33 @@ class DocumentTemplateSecurityTests(unittest.TestCase):
         self.assertEqual([(name, kind) for name, kind, _ in accepted], [("safe.docx", "docx")])
         self.assertEqual(skipped[0]["file_name"], "active.pdf")
         self.assertIn("PDF templates are disabled", skipped[0]["reason"])
+
+    def test_rejected_pack_reports_word_failure_and_legacy_conversion(self):
+        docx = self._build_docx(
+            '<w:p><w:fldSimple w:instr="DDEAUTO"><w:r><w:t>1</w:t>'
+            '</w:r></w:fldSimple></w:p>'
+        )
+        target = io.BytesIO()
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("Tenancy.docx", docx)
+            archive.writestr("Company.doc", b"legacy")
+        with self.assertRaises(document_templates.TemplateValidationError) as raised:
+            document_templates.extract_template_pack(target.getvalue())
+        message = str(raised.exception)
+        self.assertIn("Tenancy.docx: word/document.xml: Cannot automatically repair DDEAUTO", message)
+        self.assertIn("Company.doc: This is not a readable legacy Word .doc file", message)
+
+    def test_rejected_pack_limits_reported_files(self):
+        target = io.BytesIO()
+        with zipfile.ZipFile(target, "w") as archive:
+            for index in range(7):
+                archive.writestr(f"Legacy-{index}.doc", b"legacy")
+        with self.assertRaises(document_templates.TemplateValidationError) as raised:
+            document_templates.extract_template_pack(target.getvalue())
+        message = str(raised.exception)
+        self.assertIn("Legacy-4.doc", message)
+        self.assertNotIn("Legacy-5.doc", message)
+        self.assertIn("and 2 more files", message)
 
     def test_unsupported_zip_compression_is_normalized(self):
         data = bytearray(self._build_docx())

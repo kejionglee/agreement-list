@@ -23,6 +23,7 @@ from xml.etree import ElementTree
 
 from app import models
 from app.duration import resolve_tenant_duration
+from app.payments import calculate_outstanding
 from app.party_identity import active_party_name, visible_identity_value
 
 
@@ -114,13 +115,13 @@ _TEXT_RE = re.compile(
 _RUN_RE = re.compile(rb"<w:r(?:\s[^>]*)?>.*?</w:r>", re.DOTALL)
 _RUN_TAG_RE = re.compile(rb"</?w:r(?=[\s>])[^>]*>", re.DOTALL)
 _INSTR_TEXT_RE = re.compile(
-    rb"<w:instrText(?:\s[^>]*)?(?<!/)>(?P<content>.*?)</w:instrText>",
+    rb"<w:instrText(?:\s[^>]*?)?(?:/>|>(?P<content>.*?)</w:instrText>)",
     re.DOTALL,
 )
 _FIELD_CHAR_TYPE_RE = re.compile(rb'w:fldCharType="(begin|separate|end)"')
 _FIELD_CHAR_TAG_RE = re.compile(rb"<w:fldChar\b")
 _SIMPLE_FIELD_RE = re.compile(
-    rb"<w:fldSimple\b(?P<attrs>[^>]*)>(?P<body>.*?)</w:fldSimple>",
+    rb"<w:fldSimple\b(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</w:fldSimple>)",
     re.DOTALL,
 )
 _SIMPLE_FIELD_INSTRUCTION_RE = re.compile(rb'w:instr="(?P<instruction>[^"]*)"')
@@ -128,12 +129,28 @@ _MERGE_FIELD_INSTRUCTION_RE = re.compile(
     r'\bMERGEFIELD\s+(?:"([^"]+)"|([A-Za-z][A-Za-z0-9_]{0,127}))',
     re.IGNORECASE,
 )
+_DATE_FORMAT_BODY = (
+    r"(?:[dMyHhms:/., \-]|am/pm|a/p|'[A-Za-z0-9:/., \-]{1,24}'){1,40}"
+)
+_DATE_FORMAT_SWITCH = (
+    rf'\s*\\@\s*(?:"{_DATE_FORMAT_BODY}"|“{_DATE_FORMAT_BODY}”|[dMyHhms:/.,\-]{{1,40}})'
+)
+_GENERAL_FORMAT_SWITCH = (
+    r'\s*\\\*\s*(?:MERGEFORMAT|CHARFORMAT|Arabic|ArabicDash|ROMAN|roman|'
+    r'ALPHABETIC|alphabetic|Ordinal|CardText|OrdText|Upper|Lower|Caps|FirstCap)\b'
+)
 _SAFE_MERGE_FIELD_INSTRUCTION_RE = re.compile(
     r'^\s*MERGEFIELD\s+(?:"([^"]{1,128})"|([A-Za-z][A-Za-z0-9_]{0,127}))'
-    r'(?:'
-    r'\s*\\\*\s+(?:MERGEFORMAT|CHARFORMAT)'
-    r'|\s*\\@\s+(?:"[dMyHhms:/., \-]{1,40}"|“[dMyHhms:/., \-]{1,40}”)'
-    r')*\s*$',
+    rf'(?:{_GENERAL_FORMAT_SWITCH}|{_DATE_FORMAT_SWITCH})*\s*$',
+    re.IGNORECASE,
+)
+_SAFE_PAGINATION_FIELD_INSTRUCTION_RE = re.compile(
+    rf'^\s*(?:PAGE|NUMPAGES|SECTION|SECTIONPAGES)(?:{_GENERAL_FORMAT_SWITCH})*\s*$',
+    re.IGNORECASE,
+)
+_SAFE_DATE_FIELD_INSTRUCTION_RE = re.compile(
+    rf'^\s*(?:DATE|TIME|CREATEDATE|SAVEDATE|PRINTDATE)'
+    rf'(?:{_DATE_FORMAT_SWITCH}|{_GENERAL_FORMAT_SWITCH}|\s*\\(?:h|l|s)\b)*\s*$',
     re.IGNORECASE,
 )
 
@@ -183,7 +200,7 @@ _FIELD_GROUPS: list[tuple[str, tuple[str, ...]]] = [
         "tenant_emergency_relationship", "tenant_race", "tenant_nationality",
         "tenant_duration_months", "tenant_duration_years", "tenant_rental",
         "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
-        "tenant_agent_fee", "tenant_stamping_fee", "tenant_job",
+        "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer",
         "tenant_booking_fee", "tenant_outstanding",
     )),
     ("Premises", (
@@ -380,11 +397,11 @@ def sanitize_docx(data: bytes) -> bytes:
     return target.getvalue() if changed else data
 
 
-def extract_template_pack(data: bytes) -> tuple[list[tuple[str, str, bytes]], list[dict[str, str]]]:
+def extract_template_pack(data: bytes, *, repairs: list[dict] | None = None) -> tuple[list[tuple[str, str, bytes]], list[dict[str, str]]]:
     """Return safe DOCX/PDF entries from a user-supplied ZIP template pack.
 
-    Word's temporary lock files, legacy ``.doc`` files and unrelated pack
-    contents are reported as skipped instead of being stored silently.
+    Word files are structurally repaired before import. Temporary lock files
+    and unsupported or unrepairable contents are reported as skipped.
     """
     if not data:
         raise TemplateValidationError("Choose a ZIP template pack to upload.")
@@ -393,6 +410,7 @@ def extract_template_pack(data: bytes) -> tuple[list[tuple[str, str, bytes]], li
 
     accepted: list[tuple[str, str, bytes]] = []
     skipped: list[dict[str, str]] = []
+    legacy_count = 0
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
@@ -412,7 +430,7 @@ def extract_template_pack(data: bytes) -> tuple[list[tuple[str, str, bytes]], li
                 if not leaf or leaf.startswith("~$") or lowered in {".ds_store", "thumbs.db"}:
                     skipped.append({"file_name": leaf or info.filename, "reason": "Temporary file"})
                     continue
-                if lowered.endswith(".docx"):
+                if lowered.endswith((".docx", ".doc")):
                     kind = "docx"
                     entry_limit = MAX_TEMPLATE_BYTES
                 elif lowered.endswith(".pdf"):
@@ -440,10 +458,19 @@ def extract_template_pack(data: bytes) -> tuple[list[tuple[str, str, bytes]], li
                 entry_data = archive.read(info)
                 try:
                     if kind == "docx":
-                        entry_data = mask_native_merge_fields(entry_data)
+                        if lowered.endswith(".doc"):
+                            legacy_count += 1
+                            if legacy_count > 3:
+                                raise TemplateValidationError("Import up to 3 legacy .doc files per pack; split this pack and retry the remaining files.")
+                        from app.template_ingestion import prepare_template
+                        entry_data, changes = prepare_template(entry_data, leaf)
+                        if changes and repairs is not None:
+                            repairs.append({"file_name": leaf, "changes": changes})
                 except TemplateValidationError as exc:
                     skipped.append({"file_name": leaf, "reason": str(exc)})
                     continue
+                if lowered.endswith(".doc"):
+                    leaf += "x"
                 accepted.append((leaf, kind, entry_data))
     except TemplateValidationError:
         raise
@@ -451,7 +478,18 @@ def extract_template_pack(data: bytes) -> tuple[list[tuple[str, str, bytes]], li
         raise TemplateValidationError("This is not a readable ZIP template pack.") from exc
 
     if not accepted:
-        raise TemplateValidationError("The ZIP does not contain a usable .docx file.")
+        detail = "The ZIP does not contain a usable .docx file."
+        if skipped:
+            # Preserve the actionable validation failures even when the pack
+            # has no accepted files. Bound the response for large archives.
+            reasons = "; ".join(
+                f"{item['file_name'][:160]}: {item['reason']}"
+                for item in skipped[:5]
+            )
+            detail += f" Skipped: {reasons}"
+            if len(skipped) > 5:
+                detail += f"; and {len(skipped) - 5} more files."
+        raise TemplateValidationError(detail)
     return accepted, skipped
 
 
@@ -708,7 +746,7 @@ def _read_and_verify_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> 
     return payload
 
 
-def validate_docx(data: bytes) -> None:
+def validate_docx(data: bytes, *, _check_fields: bool = True) -> None:
     """Validate a macro-free DOCX, including every archive member and XML part."""
     if not data:
         raise TemplateValidationError("Choose a Word .docx file to upload.")
@@ -781,7 +819,7 @@ def validate_docx(data: bytes) -> None:
                         raise TemplateValidationError(
                             "The Word file contains stale native mail-merge settings."
                         )
-                    if normalized.startswith("word/"):
+                    if normalized.startswith("word/") and _check_fields:
                         _validate_safe_word_fields(
                             root,
                             payload,
@@ -823,8 +861,12 @@ def _native_merge_key(instruction: str) -> str | None:
 
 
 def _is_safe_word_field_instruction(instruction: str) -> bool:
-    """Allow only a standalone, strictly parsed Word MERGEFIELD."""
-    return _native_merge_key(instruction) is not None
+    """Allow strictly parsed merge fields, local date/time fields, and pagination counters."""
+    return (
+        _native_merge_key(instruction) is not None
+        or bool(_SAFE_PAGINATION_FIELD_INSTRUCTION_RE.fullmatch(instruction))
+        or bool(_SAFE_DATE_FIELD_INSTRUCTION_RE.fullmatch(instruction))
+    )
 
 
 def _word_attribute(element: ElementTree.Element, local_name: str) -> str | None:
@@ -842,7 +884,7 @@ def _validate_safe_word_fields(
     *,
     allow_merge_fields: bool,
 ) -> None:
-    """Reject every Word field except a standalone, safely parsed MERGEFIELD."""
+    """Reject fields except safely parsed merge fields, date/time fields, and local page counters."""
     field_names = {"fldSimple", "fldChar", "instrText"}
     all_field_ids = {
         id(element)
@@ -906,7 +948,7 @@ def _validate_safe_word_fields(
                 _word_attribute(element, "instr") or ""
             ):
                 raise TemplateValidationError(
-                    "Only standalone MERGEFIELD instructions are allowed in Word templates."
+                    "Only standalone merge fields, date/time fields, and page counters are allowed in Word templates."
                 )
             continue
 
@@ -927,7 +969,7 @@ def _validate_safe_word_fields(
                 "".join(instruction_parts)
             ):
                 raise TemplateValidationError(
-                    "Only standalone MERGEFIELD instructions are allowed in Word templates."
+                    "Only standalone merge fields, date/time fields, and page counters are allowed in Word templates."
                 )
             state = "result"
         elif value == "end":
@@ -935,7 +977,7 @@ def _validate_safe_word_fields(
                 "".join(instruction_parts)
             ):
                 raise TemplateValidationError(
-                    "Only standalone MERGEFIELD instructions are allowed in Word templates."
+                    "Only standalone merge fields, date/time fields, and page counters are allowed in Word templates."
                 )
             if state not in {"instruction", "result"}:
                 raise TemplateValidationError("The Word file contains malformed field controls.")
@@ -961,7 +1003,7 @@ def _native_placeholder_occurrences_from_xml(xml: bytes) -> list[str]:
     # instruction runs across the complete story part. Validation has already
     # guaranteed that every instruction is a standalone safe MERGEFIELD.
     instruction = "".join(
-        _decode_xml_text(node.group("content"))
+        _decode_xml_text(node.group("content") or b"")
         for node in _INSTR_TEXT_RE.finditer(xml)
     )
     for match in _MERGE_FIELD_INSTRUCTION_RE.finditer(instruction):
@@ -1209,7 +1251,7 @@ def _replace_simple_native_fields(paragraph: bytes, values: dict[str, str]) -> b
             return match.group(0)
         raw_value = values.get(key, "")
         replacement = raw_value if isinstance(raw_value, str) else str(raw_value)
-        body, replaced = _replace_text_nodes(match.group("body"), replacement)
+        body, replaced = _replace_text_nodes(match.group("body") or b"", replacement)
         # Flatten the field in generated copies so Word cannot reconnect it to
         # a former user's mail-merge source when fields are updated.
         return body if replaced else match.group(0)
@@ -1241,7 +1283,7 @@ def _replace_complex_native_fields(paragraph: bytes, values: dict[str, str]) -> 
         if state == "instruction":
             control_indices.append(index)
             instruction_parts.extend(
-                _decode_xml_text(node.group("content"))
+                _decode_xml_text(node.group("content") or b"")
                 for node in _INSTR_TEXT_RE.finditer(run)
             )
             if field_type == "separate":
@@ -1555,7 +1597,7 @@ def agreement_merge_values(
     values: dict[str, str] = {}
     for column in models.Agreement.__table__.columns:
         key = column.name
-        raw = visible_identity_value(agreement, key)
+        raw = calculate_outstanding(agreement) if key == "tenant_outstanding" else visible_identity_value(agreement, key)
         if key in _CURRENCY_FIELDS:
             values[key] = _format_currency(raw)
         elif key in _PERCENT_FIELDS:

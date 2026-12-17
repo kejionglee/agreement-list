@@ -31,6 +31,7 @@ NEW_COLUMNS = [
     ("tenant_agent_fee", "NUMERIC(15,2)"),
     ("tenant_stamping_fee", "NUMERIC(15,2)"),
     ("tenant_job", "VARCHAR(255)"),
+    ("tenant_employer", "VARCHAR(255)"),
     ("tenant_booking_fee", "NUMERIC(15,2)"),
     ("tenant_outstanding", "NUMERIC(15,2)"),
     ("demised_type", "VARCHAR(50)"),

@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-declare global {
-  interface Window {
-    gm_authFailure?: () => void;
-  }
-}
+import { loadMapsOnce, onMapsAuthFailure } from "../googleMapsLoader";
 
 export interface StructuredAddress {
   street?: string;
@@ -20,72 +16,12 @@ interface AddressAutocompleteProps {
   onChange: (value: string) => void;
   onManualChange?: (value: string) => void;
   onStructuredChange?: (fields: StructuredAddress) => void;
-  onLoadError?: () => void;
+  onLoadError?: (reason: string) => void;
   placeholder?: string;
   fallbackPlaceholder?: string;
   id?: string;
   className?: string;
   disabled?: boolean;
-}
-
-/* ── Singleton Maps loader (one script tag, ever) ─────────────────────────── */
-
-let _loadPromise: Promise<void> | null = null;
-
-function loadMapsOnce(apiKey: string): Promise<void> {
-  if (_loadPromise) return _loadPromise;
-
-  _loadPromise = new Promise<void>((resolve, reject) => {
-    // Already fully loaded?
-    if ((window as any).google?.maps?.places?.PlaceAutocompleteElement) {
-      resolve();
-      return;
-    }
-
-    // Script tag already exists (e.g. from another instance) — wait for it
-    if (document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]')) {
-      const t = setInterval(() => {
-        if ((window as any).google?.maps?.places?.PlaceAutocompleteElement) {
-          clearInterval(t);
-          resolve();
-        }
-      }, 100);
-      setTimeout(() => { clearInterval(t); reject(new Error("Maps load timeout")); }, 15_000);
-      return;
-    }
-
-    const prev = window.gm_authFailure;
-    window.gm_authFailure = () => {
-      window.gm_authFailure = prev;
-      _loadPromise = null;
-      reject(new Error("Google Maps auth failure"));
-    };
-
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&loading=async`;
-    script.async = true;
-    script.onload = () => {
-      window.gm_authFailure = prev;
-      if ((window as any).google?.maps?.places) {
-        resolve();
-      } else {
-        _loadPromise = null;
-        reject(new Error("Places library not available after load"));
-      }
-    };
-    script.onerror = () => {
-      window.gm_authFailure = prev;
-      _loadPromise = null;
-      reject(new Error("Failed to load Google Maps script"));
-    };
-    document.head.appendChild(script);
-  });
-  _loadPromise = _loadPromise.catch((error) => {
-    _loadPromise = null;
-    throw error;
-  });
-
-  return _loadPromise;
 }
 
 /* ── Parse addressComponents from the new Place object ────────────────────── */
@@ -128,8 +64,11 @@ export function AddressAutocomplete({
   const acRef = useRef<any>(null);
   const lastReported = useRef(value);
   const [fallback, setFallback] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const apiKey = import.meta.env?.VITE_GOOGLE_MAPS_API_KEY ?? "";
+  const apiKey = (import.meta.env?.VITE_GOOGLE_MAPS_API_KEY ?? "").trim();
+  const latest = useRef({ value, onChange, onManualChange, onStructuredChange, onLoadError, placeholder, disabled, id });
+  latest.current = { value, onChange, onManualChange, onStructuredChange, onLoadError, placeholder, disabled, id };
 
   // Sync value from parent (external changes like "select existing landlord")
   useEffect(() => {
@@ -149,11 +88,19 @@ export function AddressAutocomplete({
   useEffect(() => {
     if (!apiKey || !containerRef.current) {
       setFallback(true);
-      onLoadError?.();
+      latest.current.onLoadError?.("Google Maps search is not configured. Enter the full address below.");
       return;
     }
 
     let cancelled = false;
+    const fail = (reason: string) => {
+      if (cancelled) return;
+      const typedValue = String(acRef.current?.value ?? latest.current.value);
+      if (typedValue.trim()) latest.current.onManualChange?.(typedValue);
+      setFallback(true);
+      latest.current.onLoadError?.(reason);
+    };
+    const unsubscribe = onMapsAuthFailure(() => fail("Google Maps could not authorize address search. Enter the full address below."));
 
     (async () => {
       try {
@@ -163,25 +110,25 @@ export function AddressAutocomplete({
         const PlaceAutocompleteElement = places?.PlaceAutocompleteElement;
 
         if (!PlaceAutocompleteElement) {
-          setFallback(true);
-          onLoadError?.();
+          fail("Google Maps search could not load. Enter the full address below.");
           return;
         }
 
         const el = new PlaceAutocompleteElement();
-        el.value = value;
-        el.placeholder = placeholder;
-        el.disabled = Boolean(disabled);
-        if (id) el.id = id;
-        el.setAttribute("aria-label", placeholder);
+        el.value = latest.current.value;
+        el.placeholder = latest.current.placeholder;
+        el.disabled = Boolean(latest.current.disabled);
+        if (latest.current.id) el.id = latest.current.id;
+        el.setAttribute("aria-label", "Search property address");
         el.style.width = "100%";
         containerRef.current.appendChild(el);
         acRef.current = el;
+        setLoading(false);
 
         el.addEventListener("input", () => {
           const nextValue = String(el.value ?? "");
           lastReported.current = nextValue;
-          onChange(nextValue);
+          latest.current.onChange(nextValue);
         });
 
         // Place selected from autocomplete dropdown
@@ -197,35 +144,24 @@ export function AddressAutocomplete({
             if (addr) {
               el.value = addr;
               lastReported.current = addr;
-              onChange(addr);
-              if (onStructuredChange) {
-                onStructuredChange(parsePlace(place));
-              }
+              latest.current.onChange(addr);
+              latest.current.onStructuredChange?.(parsePlace(place));
             }
           } catch {
-            // Silently fail — user can still type manually
+            fail("Google Maps could not retrieve this address. Enter the full address below.");
           }
         });
         el.addEventListener("gmp-error", () => {
-          if (!cancelled) {
-            const typedValue = String(el.value ?? "");
-            lastReported.current = typedValue;
-            onChange(typedValue);
-            if (typedValue.trim()) onManualChange?.(typedValue);
-            setFallback(true);
-            onLoadError?.();
-          }
+          fail("Google Maps could not complete address search. Enter the full address below.");
         });
       } catch {
-        if (!cancelled) {
-          setFallback(true);
-          onLoadError?.();
-        }
+        fail("Google Maps search could not load. Enter the full address below.");
       }
     })();
 
     return () => {
       cancelled = true;
+      unsubscribe();
       if (acRef.current && containerRef.current?.contains(acRef.current)) {
         containerRef.current.removeChild(acRef.current);
       }
@@ -253,5 +189,9 @@ export function AddressAutocomplete({
     );
   }
 
-  return <div ref={containerRef} className={`gmp-ac-wrap${className ? ` ${className}` : ""}`} />;
+  return (
+    <div ref={containerRef} className={`gmp-ac-wrap${className ? ` ${className}` : ""}`} aria-busy={loading}>
+      {loading && <span className="property-help" role="status">Loading Google Maps search…</span>}
+    </div>
+  );
 }

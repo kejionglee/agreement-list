@@ -108,7 +108,7 @@ The included `Dockerfile` performs the same frontend build and serves the compil
 Address inputs continue to work as plain text without Google Maps. To enable Places autocomplete:
 
 1. Create a restricted browser API key in Google Cloud Console.
-2. Enable the Maps JavaScript API and Places API.
+2. Enable the Maps JavaScript API and Places API (New).
 3. Restrict the key to the application’s permitted web origins and only those APIs.
 4. Add this build-time variable to `frontend/.env.local`:
 
@@ -317,7 +317,7 @@ The importer is not idempotent and does not deduplicate existing agreements. Bac
 
 ## Mail merge
 
-Authenticated users can upload macro-free Word `.docx` formats or ZIP packs containing Word files. Word formats may use tags such as `{{tenant_name}}` or safe Word `MERGEFIELD` fields; common legacy names are normalized automatically. Unknown `{{custom_field}}` tags become one-off inputs when a document is generated. Stale links to local Excel/ODC mail-merge sources are removed during import, cached sample values are masked, and native fields are flattened into ordinary text in generated copies.
+Authenticated users can upload macro-free Word `.docx` or legacy `.doc` formats, individually or in ZIP packs. Uploads automatically repair unambiguous field-quote errors, flatten native merge fields into placeholders, and remove stale mail-merge connections. Normal page and section counters remain live. The import summary lists repairs and per-file failures. Unsupported field logic, damaged XML, macros, encryption, and embedded objects require review; the app never guesses contract wording. Legacy conversion runs in a temporary profile with macros disabled, network sockets blocked, no application secrets in its environment, and CPU, memory, output-size, and time limits. ZIP packs accept up to three legacy files per request. Word formats may use tags such as `{{tenant_name}}` or safe Word `MERGEFIELD` fields; common legacy names are normalized automatically. Unknown `{{custom_field}}` tags become one-off inputs when a document is generated. Stale links to local Excel/ODC mail-merge sources are removed during import, cached sample values are masked, and native fields are flattened into ordinary text in generated copies.
 
 Only Word files with at least one detected merge field appear in the Generate dialog. PDF upload and download are blocked because the service does not include a full PDF active-content sanitizer; keep reference PDFs outside the shared library. Uploaded archives and generated documents are checked for active field codes, damaged members, unsafe paths, cached merge data, and expansion limits. Legacy stored files are checked again before download or generation.
 
@@ -351,3 +351,38 @@ A successful health response confirms the API can query its configured database.
 - **Registration returns 403:** registration is disabled, including on an empty database. Enable `ALLOW_REGISTRATION=true` only during a controlled bootstrap/invite window, restart the service, create the trusted account, then disable it again.
 - **Google address suggestions do not appear:** confirm the frontend was rebuilt with `VITE_GOOGLE_MAPS_API_KEY`, both APIs are enabled, and the key’s browser-origin restrictions include the current hostname.
 - **Python dependency wheels fail to build:** use Python 3.11 or 3.12.
+
+### Editing and auditing mail merge templates
+
+Open **Mail merge**, choose a template, then click wording on the formatted
+Word page to edit it. The side panel edits only the selected text and can insert
+agreement details at the cursor. **Save changes** updates future documents.
+**Preview** can fill a draft with any agreement ID, or **Use sample data**
+for a fictional person/company example without saving records. Headers,
+footers, tables, fonts, images, and spacing are displayed using `docx-preview`.
+Browser pagination and unsupported Word features may differ from Word.
+
+**Review fields** is optional and contains manual-tag mappings and probable
+company/personal identity conflicts. The library-wide scan is collapsed under
+**Check fields across the library**. Rename, download, reload, and delete are
+under **More**. Unsaved changes have discard protection; concurrent saves use
+revision checks. Draft previews do not write to the database.
+
+The editor preserves existing Word styles and edits existing text sections.
+Use Word for adding/restructuring paragraphs, tables, images, and page layout.
+Download the saved Word file to verify exact print pagination. Template previews
+run in a script-free sandbox with external resources blocked. Temporary preview
+bookmarks are never saved into templates or generated downloads.
+
+The audit identifies existing tags and probable identity conflicts; it cannot
+infer required fields that were never tagged. Generate-document checks also
+flag missing agreement values. Run the read-only local scanner:
+
+```bash
+backend/.venv/bin/python scripts/audit_mail_merge.py \
+  --database backend/agreements-local.db \
+  --output reports/mail-merge-field-audit
+```
+
+This writes Markdown and JSON reports for the selected local database and both
+local source template packs, without updating any stored documents.

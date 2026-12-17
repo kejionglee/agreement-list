@@ -801,6 +801,7 @@ class DatabaseRegressionTests(unittest.TestCase):
                 tenant_agent_fee=Decimal("1800.00"),
                 tenant_stamping_fee=Decimal("250.00"),
                 tenant_job="Designer",
+                tenant_employer="Studio One Sdn Bhd",
                 tenant_booking_fee=Decimal("500.00"),
                 tenant_outstanding=Decimal("1300.00"),
             ),
@@ -811,7 +812,22 @@ class DatabaseRegressionTests(unittest.TestCase):
         self.assertEqual(created.tenant_duration_months, 30)
         tenant = crud.get_distinct_tenants(self.db)[0]
         self.assertEqual(tenant["tenant_emergency_name"], "Emergency Contact")
-        self.assertEqual(tenant["tenant_outstanding"], Decimal("1300.00"))
+        self.assertEqual(tenant["tenant_employer"], "Studio One Sdn Bhd")
+        self.assertEqual(created.tenant_type, "personal")
+        self.assertIsNone(created.tenant_company)
+        self.db.expire_all()
+        saved = crud.get_agreement(self.db, created.id)
+        self.assertEqual(schemas.AgreementResponse.model_validate(saved).tenant_employer, "Studio One Sdn Bhd")
+        updated = crud.update_agreement(
+            self.db, created.id, schemas.AgreementUpdate(tenant_employer="Studio Two Sdn Bhd")
+        )
+        self.assertEqual(updated.tenant_employer, "Studio Two Sdn Bhd")
+        self.assertEqual(crud.get_distinct_tenants(self.db)[0]["tenant_employer"], "Studio Two Sdn Bhd")
+        cleared = crud.update_agreement(
+            self.db, created.id, schemas.AgreementUpdate(tenant_employer=None)
+        )
+        self.assertIsNone(cleared.tenant_employer)
+        self.assertEqual(tenant["tenant_outstanding"], Decimal("7550.00"))
 
     def test_type_aware_sort_search_and_trimmed_deal_filter(self):
         company = models.Agreement(
@@ -1367,6 +1383,7 @@ class MigrationRegressionTests(unittest.TestCase):
             self.assertIn("seller_closed_amount", agreement_columns)
             self.assertIn("buyer_adjustment", agreement_columns)
             self.assertIn("tenant_emergency_phone", agreement_columns)
+            self.assertIn("tenant_employer", agreement_columns)
             self.assertIn("tenant_key_deposit", agreement_columns)
             self.assertIn("tenant_outstanding", agreement_columns)
             with sqlite3.connect(database_path) as connection:

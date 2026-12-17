@@ -30,6 +30,7 @@ export interface Agreement {
   tenant_agent_fee: string | null;
   tenant_stamping_fee: string | null;
   tenant_job: string | null;
+  tenant_employer: string | null;
   tenant_booking_fee: string | null;
   tenant_outstanding: string | null;
   demised_premises: string | null;
@@ -148,6 +149,7 @@ export interface TenantParty {
   tenant_agent_fee: string | null;
   tenant_stamping_fee: string | null;
   tenant_job: string | null;
+  tenant_employer: string | null;
   tenant_booking_fee: string | null;
   tenant_outstanding: string | null;
   tenant_phone: string | null;
@@ -172,7 +174,7 @@ export const COLUMN_LABELS: Record<string, string> = {
   tenant_type: "Tenant Type",
   tenant: "Tenant Name",
   tenant_ic: "Tenant IC",
-  tenant_company: "T. Company",
+  tenant_company: "Tenant Company",
   tenant_co_no: "T. Co No",
   tenant_rep_name: "T. Rep. Name",
   tenant_rep_ic: "T. Rep. IC",
@@ -191,6 +193,7 @@ export const COLUMN_LABELS: Record<string, string> = {
   tenant_agent_fee: "Agent Fee",
   tenant_stamping_fee: "Stamping Fee",
   tenant_job: "Job",
+  tenant_employer: "Tenant Company (Employer)",
   tenant_booking_fee: "Booking Fee",
   tenant_outstanding: "Outstanding",
   demised_premises: "Demised Premises",
@@ -294,13 +297,13 @@ export const FORM_GROUPS: ColumnGroup[] = [
            "tenant_emergency_relationship", "tenant_race", "tenant_nationality",
            "tenant_duration_months", "tenant_duration_years", "tenant_rental",
            "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
-           "tenant_agent_fee", "tenant_stamping_fee", "tenant_job",
+           "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer",
            "tenant_booking_fee", "tenant_outstanding", "pba", "meter",
            "tenant_bank", "tenant_b_no"],
   },
   {
     label: "Authorised Person",
-    cols: ["authorised_name", "authorised_ic", "authorised_add", "relationship"],
+    cols: ["authorised_name", "authorised_ic", "relationship", "authorised_add"],
   },
   {
     label: "Financials",

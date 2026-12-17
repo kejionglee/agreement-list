@@ -51,6 +51,7 @@ COLUMN_MAP: Dict[str, str] = {
     "Agent Fee": "tenant_agent_fee",
     "Stamping Fee": "tenant_stamping_fee",
     "Job": "tenant_job",
+    "Tenant Company (Employer)": "tenant_employer",
     "Booking fee": "tenant_booking_fee",
     "Booking Fee": "tenant_booking_fee",
     "Outstanding": "tenant_outstanding",

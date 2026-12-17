@@ -207,6 +207,7 @@ export interface DocumentTemplate {
 export interface TemplateImportResult {
   templates: DocumentTemplate[];
   skipped: Array<{ file_name: string; reason: string }>;
+  repairs?: Array<{ file_name: string; changes: string[] }>;
 }
 
 export interface MergeFieldDefinition {
@@ -420,4 +421,56 @@ export async function exportAgreements(search?: string, filters?: ListFilters): 
   link.click();
   link.remove();
   URL.revokeObjectURL(href);
+}
+
+export interface TemplateAudit {
+  identity_warnings?: Array<{ field: string; suggestion: string; reason: string }>;
+  status: "mapped" | "needs_review" | "blocked";
+  placeholders?: string[];
+  custom_fields?: string[];
+  malformed_tags?: Array<{ block_id: string; text: string }>;
+  missing_values?: string[];
+  occurrences?: Record<string, string[]>;
+  no_fields?: boolean;
+  agreement_id?: number | null;
+  error?: string;
+}
+export interface TemplateAuditRow extends TemplateAudit { id: number; name: string; file_name: string }
+export interface TemplateBlock { id: string; part: string; text: string }
+export interface TemplateEditorData {
+  template: DocumentTemplate;
+  revision: string;
+  blocks: TemplateBlock[];
+  audit: TemplateAudit;
+  values: Record<string, string> | null;
+}
+export function auditDocumentTemplates(agreementId?: number) {
+  return request<{ templates: TemplateAuditRow[]; agreement_id: number | null }>(`/document-templates/audit${agreementId ? `?agreement_id=${agreementId}` : ""}`);
+}
+export function getTemplateEditor(id: number, agreementId?: number) {
+  return request<TemplateEditorData>(`/document-templates/${id}/editor${agreementId ? `?agreement_id=${agreementId}` : ""}`);
+}
+export function saveTemplateEditor(id: number, name: string, revision: string, changes: Record<string, string>) {
+  return request<TemplateEditorData>(`/document-templates/${id}/editor`, {
+    method: "PATCH", body: JSON.stringify({ name, revision, changes }),
+  });
+}
+
+
+export async function getTemplatePreview(id: number, revision: string, changes: Record<string, string>, agreementId?: number, useSample = false): Promise<Blob> {
+  const token = getToken();
+  const response = await fetch(`${API}/document-templates/${id}/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ revision, changes, agreement_id: agreementId ?? null, use_sample: useSample }),
+  });
+  assertRequestSessionIsCurrent(token);
+  if (!response.ok) {
+    if (response.status === 401) expireTokenIfCurrent(token);
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === "string" ? error.detail : "Could not load document preview. Try again.");
+  }
+  const blob = await response.blob();
+  assertRequestSessionIsCurrent(token);
+  return blob;
 }

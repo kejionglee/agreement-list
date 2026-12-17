@@ -18,6 +18,7 @@ from fastapi import FastAPI, Depends, HTTPException, Query, Request, File, Form,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only
@@ -25,8 +26,9 @@ from pydantic import ValidationError
 
 from app.database import SessionLocal, engine, get_db
 from app import models, schemas, crud
-from app import document_templates
+from app import document_templates, template_editor, template_ingestion
 from app.duration import resolve_tenant_duration
+from app.payments import calculate_outstanding
 from app.party_identity import visible_identity_value
 from app.migrate import run_migrations
 from app.auth import (
@@ -501,6 +503,125 @@ def list_document_templates(
     return [_template_payload(template) for template in templates]
 
 
+def _audit_agreement(db: Session, agreement_id: Optional[int]):
+    if agreement_id is None:
+        return None
+    agreement = db.get(models.Agreement, agreement_id)
+    if agreement is None:
+        raise HTTPException(status_code=404, detail="Agreement not found")
+    return agreement
+
+
+@app.get("/api/document-templates/audit")
+def audit_document_templates(
+    agreement_id: Optional[int] = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    _: models.User = Depends(get_current_user),
+):
+    agreement = _audit_agreement(db, agreement_id)
+    # Inspect one binary at a time so a library scan does not retain 250 MB.
+    ids = db.query(models.DocumentTemplate.id).order_by(models.DocumentTemplate.id).all()
+    results = []
+    for (template_id,) in ids:
+        template = db.get(models.DocumentTemplate, template_id)
+        if template is None:
+            continue
+        result = {"id": template.id, "name": template.name, "file_name": template.file_name}
+        try:
+            result.update(template_editor.audit(_validate_stored_template(template), agreement, template.name))
+        except (HTTPException, document_templates.TemplateValidationError) as exc:
+            result.update({"status": "blocked", "error": str(exc.detail) if isinstance(exc, HTTPException) else str(exc)})
+        results.append(result)
+        db.expunge(template)
+    return {"templates": results, "agreement_id": agreement_id}
+
+
+@app.get("/api/document-templates/{template_id}/editor")
+def get_template_editor(
+    template_id: int,
+    agreement_id: Optional[int] = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    _: models.User = Depends(get_current_user),
+):
+    template = db.get(models.DocumentTemplate, template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Document template not found")
+    agreement = _audit_agreement(db, agreement_id)
+    data = _validate_stored_template(template)
+    try:
+        return {
+            "template": _template_payload(template),
+            "revision": template_editor.revision(template.file_data, template.name),
+            "blocks": template_editor.read_blocks(data),
+            "audit": template_editor.audit(data, agreement, template.name),
+            "values": document_templates.agreement_merge_values(agreement) if agreement is not None else None,
+        }
+    except document_templates.TemplateValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/document-templates/{template_id}/preview")
+def preview_template_document(
+    template_id: int,
+    body: schemas.TemplatePreviewRequest,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(get_current_user),
+):
+    template = db.get(models.DocumentTemplate, template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Document template not found")
+    if template_editor.revision(template.file_data, template.name) != body.revision:
+        raise HTTPException(status_code=409, detail="This template has changed. Reload the saved version before previewing or saving.")
+    data = _validate_stored_template(template)
+    try:
+        if body.changes:
+            data = template_editor.edit_blocks(data, body.changes)
+        data = template_editor.preview_document(data)
+        if body.use_sample and body.agreement_id is not None:
+            raise HTTPException(status_code=422, detail="Choose sample data or an agreement, not both.")
+        if body.use_sample or body.agreement_id is not None:
+            from app.template_sample import sample_agreement
+            agreement = sample_agreement(template.name) if body.use_sample else _audit_agreement(db, body.agreement_id)
+            values = document_templates.agreement_merge_values(agreement)
+            # Keep unresolved tags visible rather than making a blank look complete.
+            fields = document_templates.extract_placeholders(data)
+            values = {key: values.get(key) or "{{" + key + "}}" for key in fields}
+            data = document_templates.render_docx(data, values)
+    except document_templates.TemplateValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return StreamingResponse(io.BytesIO(data), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+@app.patch("/api/document-templates/{template_id}/editor")
+def update_template_editor(
+    template_id: int,
+    body: schemas.TemplateTextUpdate,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(get_current_user),
+):
+    with _template_library_write_guard(db):
+        template = db.query(models.DocumentTemplate).filter(models.DocumentTemplate.id == template_id).with_for_update().first()
+        if template is None:
+            raise HTTPException(status_code=404, detail="Document template not found")
+        if template_editor.revision(template.file_data, template.name) != body.revision:
+            raise HTTPException(status_code=409, detail="Someone changed this template. Keep your draft, reload the latest template, and apply your edits again.")
+        data = _validate_stored_template(template)
+        try:
+            edited = template_editor.edit_blocks(data, body.changes)
+            placeholders = document_templates.extract_placeholders(edited)
+        except document_templates.TemplateValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _ensure_template_capacity(db, incoming_count=0, incoming_bytes=len(edited) - template.file_size)
+        template.name = body.name
+        template.file_data = edited
+        template.file_size = len(edited)
+        template.placeholders_json = document_templates.placeholders_to_json(placeholders)
+        db.commit()
+        db.refresh(template)
+    return {"template": _template_payload(template), "revision": template_editor.revision(edited, template.name),
+            "blocks": template_editor.read_blocks(edited), "audit": template_editor.audit(edited, template_name=template.name), "values": None}
+
+
 @app.post("/api/document-templates", status_code=201)
 async def upload_document_template(
     name: str = Form(...),
@@ -514,20 +635,20 @@ async def upload_document_template(
     if len(display_name) > 120:
         raise HTTPException(status_code=422, detail="Template name must be 120 characters or fewer")
     original_name = file.filename or "template.docx"
-    if not original_name.lower().endswith(".docx"):
-        raise HTTPException(status_code=415, detail="Upload a Microsoft Word .docx file")
+    if not original_name.lower().endswith((".docx", ".doc")):
+        raise HTTPException(status_code=415, detail="Upload a Microsoft Word .docx or .doc file")
 
     data = await file.read(document_templates.MAX_TEMPLATE_BYTES + 1)
     await file.close()
     try:
-        data = document_templates.mask_native_merge_fields(data)
+        data, repairs = await run_in_threadpool(template_ingestion.prepare_template, data, original_name)
         placeholders = document_templates.extract_placeholders(data)
     except document_templates.TemplateValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     template = models.DocumentTemplate(
         name=display_name,
-        file_name=_safe_docx_name(original_name, "template.docx"),
+        file_name=_safe_docx_name(original_name + "x" if original_name.lower().endswith(".doc") else original_name, "template.docx"),
         file_kind="docx",
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         file_size=len(data),
@@ -540,7 +661,7 @@ async def upload_document_template(
         db.add(template)
         db.commit()
     db.refresh(template)
-    return _template_payload(template)
+    return {**_template_payload(template), "repairs": repairs}
 
 
 @app.post("/api/document-templates/import", status_code=201)
@@ -575,15 +696,19 @@ async def import_document_templates(
         raise HTTPException(status_code=422, detail="Template or pack name must be 120 characters or fewer")
 
     try:
+        repairs = []
         if lowered.endswith(".zip"):
-            entries, skipped = document_templates.extract_template_pack(data)
+            entries, skipped = await run_in_threadpool(document_templates.extract_template_pack, data, repairs=repairs)
             if not pack_name:
                 pack_name = re.sub(r"\s+", " ", Path(original_name).stem).strip()
-        elif lowered.endswith(".docx"):
-            data = document_templates.mask_native_merge_fields(data)
-            entries, skipped = [(original_name, "docx", data)], []
+        elif lowered.endswith((".docx", ".doc")):
+            data, changes = await run_in_threadpool(template_ingestion.prepare_template, data, original_name)
+            if changes:
+                repairs.append({"file_name": original_name, "changes": changes})
+            stored_name = original_name + "x" if lowered.endswith(".doc") else original_name
+            entries, skipped = [(stored_name, "docx", data)], []
         else:
-            raise document_templates.TemplateValidationError("Upload a .docx or .zip template pack.")
+            raise document_templates.TemplateValidationError("Upload a .docx, .doc, or .zip template pack.")
     except document_templates.TemplateValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -632,7 +757,7 @@ async def import_document_templates(
         db.commit()
     for template in created:
         db.refresh(template)
-    return {"templates": [_template_payload(template) for template in created], "skipped": skipped}
+    return {"templates": [_template_payload(template) for template in created], "skipped": skipped, "repairs": repairs}
 
 
 @app.get("/api/document-templates/{template_id}/download")
@@ -804,6 +929,7 @@ def _agreement_csv_stream(
                     row.tenant_duration_months,
                 )
                 duration_values = {
+                    "tenant_outstanding": calculate_outstanding(row),
                     "tenant_duration_years": duration_years,
                     "tenant_duration_months": duration_months,
                 }

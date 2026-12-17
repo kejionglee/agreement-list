@@ -1,472 +1,210 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  deleteDocumentTemplate,
-  downloadDocumentTemplate,
-  importDocumentTemplates,
-  listDocumentTemplates,
-  listMergeFields,
-} from "../api";
-import type { DocumentTemplate, MergeFieldDefinition } from "../api";
+import { auditDocumentTemplates, deleteDocumentTemplate, downloadDocumentTemplate, getTemplateEditor, getTemplatePreview, importDocumentTemplates, listDocumentTemplates, listMergeFields, saveTemplateEditor } from "../api";
+import type { DocumentTemplate, MergeFieldDefinition, TemplateAuditRow, TemplateEditorData } from "../api";
 import { ConfirmationDialog } from "./ConfirmationDialog";
+import { WordTemplateCanvas } from "./WordTemplateCanvas";
 
-function IconWord({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <path d="M14 2v6h6M8 13l1.2 5 1.3-3.5L12 18l1.2-5" />
-    </svg>
-  );
-}
-
-function IconUpload() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
-    </svg>
-  );
-}
-
-function IconPdf({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <path d="M14 2v6h6M8 13h2a1.5 1.5 0 0 1 0 3H8v2M13 18v-5h1.5a2.5 2.5 0 0 1 0 5H13M18 13h3M18 15.5h2" />
-    </svg>
-  );
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatUploadedAt(value: string) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Recently added";
-  return `Added ${parsed.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" })}`;
-}
-
-function MergeTag({ value, custom = false }: { value: string; custom?: boolean }) {
-  return <code className={custom ? "merge-tag merge-tag-custom" : "merge-tag"}>{`{{${value}}}`}</code>;
-}
+const TAG = /\{\{\s*([A-Za-z][A-Za-z0-9_]{0,63})\s*\}\}/g;
+const errorMessage = (e: unknown) => e instanceof Error ? e.message : "Could not complete this action. Please try again.";
+const category = (name: string) => name.startsWith("Tenancy Agreement") ? "Tenancy" : name.startsWith("TNB") ? "TNB" : name.startsWith("PBA") ? "PBA" : "Authorisation";
+const fieldName = (key: string) => key.replace(/_/g, " ").replace(/^./, char => char.toUpperCase());
 
 export function TemplateWorkspace() {
   const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
   const [fields, setFields] = useState<MergeFieldDefinition[]>([]);
-  const [templatesLoading, setTemplatesLoading] = useState(true);
-  const [templatesError, setTemplatesError] = useState<string | null>(null);
-  const [fieldsLoading, setFieldsLoading] = useState(true);
-  const [fieldsError, setFieldsError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [search, setSearch] = useState("");
+  const [group, setGroup] = useState("All");
+  const [editor, setEditor] = useState<TemplateEditorData | null>(null);
   const [name, setName] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [dragActive, setDragActive] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<DocumentTemplate | null>(null);
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
-  const [templateSearch, setTemplateSearch] = useState("");
-  const [fieldSearch, setFieldSearch] = useState("");
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const templatesRequestRef = useRef(0);
-  const templatesMutationRef = useRef(0);
+  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<number[]>([]);
+  const [activeText, setActiveText] = useState<number | null>(null);
+  const [insertField, setInsertField] = useState("");
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const [review, setReview] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
+  const [fit, setFit] = useState(true);
+  const [agreementInput, setAgreementInput] = useState("");
+  const [useSample, setUseSample] = useState(false);
+  const [agreementId, setAgreementId] = useState<number | undefined>();
+  const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const [showImport, setShowImport] = useState(false);
+  const [uploadName, setUploadName] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [auditRows, setAuditRows] = useState<TemplateAuditRow[] | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [pending, setPending] = useState<"back" | "reload" | "delete" | null>(null);
+  const requestId = useRef(0);
+  const selection = useRef({ start: 0, end: 0 });
+  const inputs = useRef(new Map<number, HTMLTextAreaElement>());
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const dirty = Boolean(editor && (name !== editor.template.name || Object.keys(changes).length));
+  const locked = busy || opening;
 
-  const loadTemplates = useCallback(async () => {
-    const requestId = ++templatesRequestRef.current;
-    const mutationAtStart = templatesMutationRef.current;
-    setTemplatesLoading(true);
-    setTemplatesError(null);
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
     try {
-      const templateRows = await listDocumentTemplates();
-      if (requestId === templatesRequestRef.current && mutationAtStart === templatesMutationRef.current) {
-        setTemplates(templateRows);
-      }
-    } catch (error) {
-      if (requestId === templatesRequestRef.current) {
-        setTemplatesError(error instanceof Error ? error.message : "Could not load mail merge templates");
-      }
-    } finally {
-      if (requestId === templatesRequestRef.current) setTemplatesLoading(false);
-    }
+      const [rows, catalog] = await Promise.all([listDocumentTemplates(), listMergeFields()]);
+      setTemplates(rows); setFields(catalog);
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setLoading(false); }
   }, []);
+  useEffect(() => { void load(); return () => { requestId.current++; }; }, [load]);
+  useEffect(() => {
+    if (!dirty && !uploadFile && !uploadName) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, uploadFile, uploadName]);
 
-  const loadFields = useCallback(async () => {
-    setFieldsLoading(true);
-    setFieldsError(null);
+  const open = async (template: DocumentTemplate) => {
+    const current = ++requestId.current;
+    setOpening(true); setError(""); setNotice("");
     try {
-      setFields(await listMergeFields());
-    } catch (error) {
-      setFieldsError(error instanceof Error ? error.message : "Could not load merge fields");
-    } finally {
-      setFieldsLoading(false);
-    }
-  }, []);
+      const data = await getTemplateEditor(template.id);
+      if (current !== requestId.current) return;
+      setEditor(data); setName(data.template.name); setChanges({}); setMapping({});
+      setSelected([]); setActiveText(null); setMode("edit"); setReview(false);
+      setPreviewBlob(null); setShowOptions(false); setAgreementId(undefined); setAgreementInput(""); setUseSample(false);
+      window.setTimeout(() => { window.scrollTo({ top: 0 }); titleRef.current?.focus({ preventScroll: true }); }, 0);
+    } catch (e) { if (current === requestId.current) setError(errorMessage(e)); }
+    finally { if (current === requestId.current) setOpening(false); }
+  };
 
+  // Preview drafts on the server without writing to the shared template library.
   useEffect(() => {
-    void loadTemplates();
-    void loadFields();
-  }, [loadFields, loadTemplates]);
+    if (!editor) return;
+    let cancelled = false;
+    setPreviewLoading(true); setPreviewError("");
+    const timer = window.setTimeout(() => {
+      getTemplatePreview(editor.template.id, editor.revision, changes, mode === "preview" ? agreementId : undefined, mode === "preview" && useSample)
+        .then(blob => { if (!cancelled) setPreviewBlob(blob); })
+        .catch(e => { if (!cancelled) setPreviewError(errorMessage(e)); })
+        .finally(() => { if (!cancelled) setPreviewLoading(false); });
+    }, Object.keys(changes).length ? 650 : 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [editor, changes, mode, agreementId, useSample, previewAttempt]);
 
-  useEffect(() => {
-    if (!status) return;
-    const timer = window.setTimeout(() => setStatus(null), 3600);
-    return () => window.clearTimeout(timer);
-  }, [status]);
-
-  useEffect(() => {
-    if (!file && !name.trim() && !uploading) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [file, name, uploading]);
-
-  const groupedFields = useMemo(() => {
-    const query = fieldSearch.trim().toLowerCase();
-    const filtered = query
-      ? fields.filter((field) => `${field.key} ${field.label} ${field.group}`.toLowerCase().includes(query))
-      : fields;
-    const groups = new Map<string, MergeFieldDefinition[]>();
-    filtered.forEach((field) => {
-      groups.set(field.group, [...(groups.get(field.group) ?? []), field]);
+  const blocks = useMemo(() => editor?.blocks.map(block => ({ ...block, text: changes[block.id] ?? block.text })) ?? [], [editor, changes]);
+  const keys = useMemo(() => [...new Set(blocks.flatMap(block => Array.from(block.text.matchAll(TAG), match => match[1])))].sort(), [blocks]);
+  const known = useMemo(() => new Set(fields.map(field => field.key)), [fields]);
+  const custom = keys.filter(key => !known.has(key));
+  const malformed = blocks.filter(block => { const remaining = block.text.replace(TAG, ""); return remaining.includes("{{") || remaining.includes("}}"); });
+  const identity = [
+    { pattern: /\bcompany\s*\(?\s*tenant\s*\)?\b/i, pairs: [["tenant", "tenant_company"], ["tenant_ic", "tenant_co_no"]] },
+    { pattern: /\bcompany\s*\(?\s*(?:owner|landlord)\s*\)?\b/i, pairs: [["landlord", "l_company"], ["landlord_ic", "l_co_no"]] },
+  ].flatMap(rule => rule.pattern.test(name) ? rule.pairs.filter(([key]) => keys.includes(key)).map(([key, target]) => ({ key, target })) : []);
+  const issues = custom.length + malformed.length + identity.length;
+  const visibleTemplates = templates.filter(template => (group === "All" || category(template.name) === group) && template.name.toLowerCase().includes(search.toLowerCase()));
+  const updateText = (index: number, text: string) => {
+    const block = editor?.blocks[index]; if (!block) return;
+    setChanges(current => { const next = { ...current }; if (text === block.text) delete next[block.id]; else next[block.id] = text; return next; });
+  };
+  const selectText = (indexes: number[]) => {
+    setSelected(indexes); setActiveText(indexes[0] ?? null); setReview(false);
+    window.setTimeout(() => inputs.current.get(indexes[0])?.focus(), 0);
+  };
+  const insert = () => {
+    if (activeText === null || !insertField) return;
+    const block = blocks[activeText]; const { start, end } = selection.current;
+    const tag = `{{${insertField}}}`;
+    updateText(activeText, block.text.slice(0, start) + tag + block.text.slice(end));
+    window.setTimeout(() => { const el = inputs.current.get(activeText); el?.focus(); el?.setSelectionRange(start + tag.length, start + tag.length); }, 0);
+  };
+  const replaceField = (key: string, target: string) => {
+    if (!target) return;
+    blocks.forEach((block, index) => {
+      const text = block.text.replace(TAG, (whole, match) => match === key ? `{{${target}}}` : whole);
+      if (text !== block.text) updateText(index, text);
     });
-    return [...groups.entries()];
-  }, [fieldSearch, fields]);
-
-  const filteredTemplates = useMemo(() => {
-    const query = templateSearch.trim().toLowerCase();
-    if (!query) return templates;
-    return templates.filter((template) => (
-      `${template.name} ${template.file_name} ${template.file_kind} ${template.placeholders.join(" ")}`
-        .toLowerCase()
-        .includes(query)
-    ));
-  }, [templateSearch, templates]);
-
-  const chooseFile = (nextFile: File | undefined) => {
-    if (templatesLoading || templatesError) return;
-    setUploadError(null);
-    if (!nextFile) return;
-    const extension = nextFile.name.toLowerCase().match(/\.(docx|zip)$/)?.[1];
-    if (!extension) {
-      setFile(null);
-      setUploadError("Choose a .docx or a .zip template pack containing Word files.");
-      return;
-    }
-    const maximum = extension === "zip" ? 35 : 15;
-    if (nextFile.size > maximum * 1024 * 1024) {
-      setFile(null);
-      setUploadError(`${extension.toUpperCase()} files must be ${maximum} MB or smaller.`);
-      return;
-    }
-    setFile(nextFile);
-    if (!name.trim()) setName(nextFile.name.replace(/\.(docx|zip)$/i, ""));
+    setNotice(`Updated ${fieldName(key)}. Save changes when you are finished.`);
   };
-
-  const submitUpload = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!file || !name.trim() || uploading || templatesLoading || templatesError) return;
-    setUploading(true);
-    setUploadError(null);
+  const locateField = (key: string) => {
+    const index = blocks.findIndex(block => Array.from(block.text.matchAll(TAG), match => match[1]).includes(key));
+    if (index >= 0) { setSelected([index]); setActiveText(index); setMode("edit"); }
+  };
+  const save = async () => {
+    if (!editor || !dirty || locked) return;
+    setBusy(true); setError("");
     try {
-      const result = await importDocumentTemplates(name.trim(), file);
-      templatesMutationRef.current += 1;
-      setTemplates((current) => [...result.templates.reverse(), ...current]);
-      setName("");
-      setFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      const ready = result.templates.filter((template) => template.generatable).length;
-      const references = result.templates.length - ready;
-      const skipped = result.skipped.length;
-      setStatus(`Imported ${result.templates.length} file${result.templates.length === 1 ? "" : "s"}: ${ready} ready to generate, ${references} reference${references === 1 ? "" : "s"}${skipped ? `; ${skipped} skipped` : ""}.`);
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : "Template upload failed");
-    } finally {
-      setUploading(false);
-    }
+      const result = await saveTemplateEditor(editor.template.id, name.trim(), editor.revision, changes);
+      setEditor(result); setName(result.template.name); setChanges({}); setAuditRows(null);
+      setTemplates(current => current.map(row => row.id === result.template.id ? result.template : row));
+      setNotice("Saved. Future documents will use this template.");
+    } catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
   };
-
-  const removeTemplate = async (template: DocumentTemplate) => {
-    setDeletingId(template.id);
-    setTemplatesError(null);
+  const download = async () => {
+    if (!editor) return; setBusy(true); setError("");
+    try { await downloadDocumentTemplate(editor.template.id); }
+    catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
+  const leave = () => {
+    if (dirty) setPending("back"); else { setEditor(null); setNotice(""); }
+  };
+  const importFiles = async (event: React.FormEvent) => {
+    event.preventDefault(); if (!uploadFile || busy) return;
+    setBusy(true); setError("");
     try {
-      await deleteDocumentTemplate(template.id);
-      templatesMutationRef.current += 1;
-      setTemplates((current) => current.filter((item) => item.id !== template.id));
-      setConfirmDelete(null);
-      setStatus(`“${template.name}” was deleted.`);
-    } catch (error) {
-      // The workspace error banner sits outside the alert dialog. Close the
-      // dialog first so the failure is visible, focusable, and announced.
-      setConfirmDelete(null);
-      setTemplatesError(error instanceof Error ? error.message : "Could not delete template");
-    } finally {
-      setDeletingId(null);
+      const result = await importDocumentTemplates(uploadName.trim() || uploadFile.name.replace(/\.(docx|doc|zip)$/i, ""), uploadFile);
+      setTemplates(current => [...result.templates, ...current]); setUploadFile(null); setUploadName(""); setShowImport(false); setAuditRows(null);
+      setNotice(`Added ${result.templates.length} templates.${result.repairs?.length ? ` Automatically repaired: ${result.repairs.map(row => `${row.file_name}: ${row.changes.join("; ")}`).join(" · ")}.` : ""}${result.skipped.length ? ` Skipped: ${result.skipped.map(row => `${row.file_name}: ${row.reason}`).join("; ")}` : ""}`);
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
+  const scan = async () => {
+    setScanning(true); setError("");
+    try { setAuditRows((await auditDocumentTemplates()).templates); }
+    catch (e) { setError(errorMessage(e)); } finally { setScanning(false); }
+  };
+  const confirm = async () => {
+    const action = pending; setPending(null);
+    if (action === "back") { setEditor(null); setChanges({}); return; }
+    if (action === "reload" && editor) { void open(editor.template); return; }
+    if (action === "delete" && editor) {
+      setBusy(true); setError("");
+      try { await deleteDocumentTemplate(editor.template.id); setTemplates(current => current.filter(row => row.id !== editor.template.id)); setEditor(null); setChanges({}); setAuditRows(null); setNotice("Template deleted."); }
+      catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
     }
   };
 
-  const downloadOriginal = async (template: DocumentTemplate) => {
-    setDownloadingId(template.id);
-    setTemplatesError(null);
-    try {
-      await downloadDocumentTemplate(template.id);
-    } catch (error) {
-      setTemplatesError(error instanceof Error ? error.message : "Could not download template");
-    } finally {
-      setDownloadingId(null);
-    }
-  };
-
-  const copyTag = async (key: string) => {
-    try {
-      await navigator.clipboard.writeText(`{{${key}}}`);
-      setStatus(`Copied {{${key}}}`);
-    } catch {
-      setStatus("Copy was blocked by the browser. Select the tag and copy it manually.");
-    }
-  };
-
-  return (
-    <div className="templates-view">
-      {status && <div className="toast" role="status" aria-live="polite">{status}</div>}
-
-      <section className="template-intro-grid" aria-label="Add a document template">
-        <form className="template-upload-card" onSubmit={submitUpload}>
-          <div className="template-section-heading">
-            <div className="template-heading-icon"><IconUpload /></div>
-            <div>
-              <p className="template-kicker">New format</p>
-              <h3>Upload a format or source pack</h3>
-              <p>Add one safe Word file, or import a ZIP containing a set of Word formats.</p>
-            </div>
-          </div>
-
-          <label className="template-name-field">
-            <span>Template or pack name</span>
-            <input
-              type="text"
-              name="template-name"
-              autoComplete="off"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={120}
-              placeholder="Tenancy agreements…"
-              required
-              disabled={templatesLoading || uploading || Boolean(templatesError)}
-            />
-          </label>
-
-          <label
-            className={`docx-drop-zone${dragActive ? " drag-active" : ""}${file ? " has-file" : ""}`}
-            htmlFor="docx-template-file"
-            aria-disabled={templatesLoading || uploading || Boolean(templatesError)}
-            onDragEnter={(event) => {
-              event.preventDefault();
-              if (!templatesLoading && !uploading && !templatesError) setDragActive(true);
-            }}
-            onDragOver={(event) => event.preventDefault()}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragActive(false);
-              if (templatesLoading || uploading || templatesError) return;
-              chooseFile(event.dataTransfer.files[0]);
-            }}
-          >
-            <input
-              ref={fileInputRef}
-              id="docx-template-file"
-              className="sr-only"
-              type="file"
-              accept=".docx,.zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/zip"
-              onChange={(event) => chooseFile(event.target.files?.[0])}
-              disabled={templatesLoading || uploading || Boolean(templatesError)}
-            />
-            <span className="docx-drop-icon"><IconWord size={26} /></span>
-            {file ? (
-              <span className="docx-file-summary">
-                <strong>{file.name}</strong>
-                <small>{formatBytes(file.size)} · Click or drop another file to replace</small>
-              </span>
-            ) : (
-              <span className="docx-file-summary">
-                <strong>Drop a .docx or .zip here</strong>
-                <small>Safe Word formats or a Word-only template pack</small>
-              </span>
-            )}
-          </label>
-
-          {uploadError && <div className="alert-error template-alert" role="alert">{uploadError}</div>}
-          <button type="submit" className="btn btn-primary template-upload-button" disabled={!file || !name.trim() || uploading || templatesLoading || Boolean(templatesError)}>
-            {templatesLoading ? "Loading template library…" : uploading ? "Checking and importing…" : "Import to template library"}
-          </button>
-        </form>
-
-        <aside className="template-guide-card">
-          <p className="template-kicker">How it works</p>
-          <h3>Your document stays yours</h3>
-          <ol className="template-steps">
-            <li><span>1</span><div><strong>Bring your own formats</strong><p>Upload a Word file or a ZIP pack containing approved Word formats.</p></div></li>
-            <li><span>2</span><div><strong>Use existing or new fields</strong><p>Native Word mail-merge fields are detected automatically. New formats can use tags such as <MergeTag value="landlord_name" />.</p></div></li>
-            <li><span>3</span><div><strong>Generate safely</strong><p>Only tagged, validated Word files appear in Generate. PDF uploads are blocked because this service does not sanitize active PDF content.</p></div></li>
-          </ol>
-          <div className="template-guide-note">
-            <strong>Privacy check</strong>
-            <p>Remove example names, identity numbers and bank details before tagging a sample-filled Word file.</p>
-          </div>
-        </aside>
-      </section>
-
-      <section className="template-library-section" aria-labelledby="template-library-title">
-        <div className="template-library-heading">
-          <div>
-            <p className="template-kicker">Reusable formats</p>
-            <h3 id="template-library-title">Template library</h3>
-            <p>{templates.length} format{templates.length === 1 ? "" : "s"} available to everyone in this workspace.</p>
-          </div>
-          <div className="template-library-tools">
-            <label className="template-library-search">
-              <span className="sr-only">Search mail merge templates</span>
-              <input
-                type="search"
-                name="template-search"
-                autoComplete="off"
-                spellCheck={false}
-                value={templateSearch}
-                onChange={(event) => setTemplateSearch(event.target.value)}
-                placeholder="Find a format…"
-              />
-            </label>
-            <span className="template-count" aria-label={`${filteredTemplates.length} of ${templates.length} templates`}>{filteredTemplates.length}</span>
-          </div>
-        </div>
-
-        {templatesLoading ? (
-          <div className="template-loading"><span className="spinner" /> Loading templates…</div>
-        ) : templatesError ? (
-          <div className="alert-error template-load-error" role="alert">
-            <span>{templatesError}</span>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => void loadTemplates()} disabled={uploading || deletingId != null}>Retry templates</button>
-          </div>
-        ) : templates.length === 0 ? (
-          <div className="template-empty">
-            <span className="template-empty-icon"><IconWord size={30} /></span>
-            <h4>No formats uploaded yet</h4>
-            <p>Add an approved Word document or Word-only ZIP source pack above.</p>
-          </div>
-        ) : filteredTemplates.length === 0 ? (
-          <div className="template-empty template-search-empty">
-            <span className="template-empty-icon"><IconWord size={30} /></span>
-            <h4>No formats match “{templateSearch}”</h4>
-            <p>Try a document name, file type or merge field such as tenant, TNB or PBA.</p>
-          </div>
-        ) : (
-          <div className="template-card-grid">
-            {filteredTemplates.map((template) => {
-              const custom = new Set(template.custom_placeholders);
-              const preview = template.placeholders.slice(0, 6);
-              return (
-                <article className={`template-card${template.generatable ? " is-ready" : " is-reference"}`} key={template.id}>
-                  <div className="template-card-top">
-                    <span className={`template-doc-icon${template.file_kind === "pdf" ? " is-pdf" : ""}`}>
-                      {template.file_kind === "pdf" ? <IconPdf /> : <IconWord />}
-                    </span>
-                    <div className="template-card-title">
-                      <h4>{template.name}</h4>
-                      <p title={template.file_name}>{template.file_name}</p>
-                    </div>
-                    <span className={`template-kind-badge ${template.generatable ? "ready" : "reference"}`}>
-                      {template.generatable ? "Ready" : template.file_kind === "pdf" ? "PDF" : "Needs tags"}
-                    </span>
-                  </div>
-                  <div className="template-meta">
-                    <span>{formatBytes(template.file_size)}</span>
-                    <span>{formatUploadedAt(template.created_at)}</span>
-                  </div>
-                  <div className={`template-tag-summary${template.generatable ? "" : " is-reference"}`}>
-                    <div className="template-tag-summary-label">
-                      <span>{template.file_kind === "pdf" ? "Reference form" : `${template.placeholders.length} merge tag${template.placeholders.length === 1 ? "" : "s"}`}</span>
-                      {template.custom_placeholders.length > 0 && <span>{template.custom_placeholders.length} custom</span>}
-                    </div>
-                    {preview.length > 0 ? (
-                      <div className="template-tag-list">
-                        {preview.map((tag) => <MergeTag key={tag} value={tag} custom={custom.has(tag)} />)}
-                        {template.placeholders.length > preview.length && <span className="merge-tag-more">+{template.placeholders.length - preview.length}</span>}
-                      </div>
-                    ) : template.file_kind === "pdf" ? (
-                      <p className="template-no-tags"><strong>Legacy PDF blocked.</strong> Delete it and keep reference PDFs outside this shared library.</p>
-                    ) : (
-                      <p className="template-no-tags"><strong>Not used for generation yet.</strong> Remove sample personal data, add merge tags in Word, then upload the tagged copy.</p>
-                    )}
-                  </div>
-                  <div className="template-card-actions">
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => void downloadOriginal(template)} disabled={template.file_kind === "pdf" || downloadingId === template.id}>
-                      {template.file_kind === "pdf" ? "Download blocked" : downloadingId === template.id ? "Downloading…" : "Download original"}
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm template-delete-button" onClick={() => setConfirmDelete(template)}>Delete</button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <section className="merge-field-reference" aria-labelledby="merge-field-title">
-        <div className="merge-field-reference-heading">
-          <div>
-            <p className="template-kicker">Word merge tags</p>
-            <h3 id="merge-field-title">Fields you can use</h3>
-            <p>Copy a tag and paste it anywhere in your Word document. Unlisted tags are allowed and become custom fields during generation.</p>
-          </div>
-          <label className="merge-field-search">
-            <span className="sr-only">Search merge fields</span>
-            <input type="search" name="merge-field-search" autoComplete="off" spellCheck={false} value={fieldSearch} onChange={(event) => setFieldSearch(event.target.value)} placeholder="Find a field…" />
-          </label>
-        </div>
-        {fieldsLoading ? (
-          <div className="template-loading"><span className="spinner" /> Loading merge fields…</div>
-        ) : fieldsError ? (
-          <div className="alert-error template-load-error" role="alert">
-            <span>{fieldsError}</span>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => void loadFields()}>Retry merge fields</button>
-          </div>
-        ) : groupedFields.length === 0 ? (
-          <p className="merge-field-empty">No merge fields match “{fieldSearch}”.</p>
-        ) : (
-          <div className="merge-field-groups">
-            {groupedFields.map(([group, groupFields], index) => (
-              <details className="merge-field-group" key={group} open={Boolean(fieldSearch) || index === 0}>
-                <summary><span>{group}</span><small>{groupFields.length} fields</small></summary>
-                <div className="merge-field-list">
-                  {groupFields.map((field) => (
-                    <button type="button" className="merge-field-row" key={field.key} onClick={() => void copyTag(field.key)} title={`Copy {{${field.key}}}`}>
-                      <MergeTag value={field.key} />
-                      <span><strong>{field.label}</strong><small>{field.description}</small></span>
-                      <span className="merge-copy-label">Copy</span>
-                    </button>
-                  ))}
-                </div>
-              </details>
-            ))}
-          </div>
-        )}
-      </section>
-      <ConfirmationDialog
-        open={confirmDelete != null}
-        kicker="Permanent action"
-        title={confirmDelete ? `Delete “${confirmDelete.name}”?` : "Delete this format?"}
-        description="This removes the format from the shared template library. Existing generated documents are not affected."
-        confirmLabel={deletingId != null ? "Deleting…" : "Delete format"}
-        danger
-        busy={deletingId != null}
-        onCancel={() => setConfirmDelete(null)}
-        onConfirm={() => { if (confirmDelete) void removeTemplate(confirmDelete); }}
-      />
-    </div>
-  );
+  return <section className="template-workspace" aria-label="Mail merge templates">
+    {error && <div className="alert-error" role="alert">{error}<button type="button" className="btn btn-ghost btn-sm" onClick={() => setError("")}>Dismiss</button></div>}
+    {notice && <div className="template-feedback" role="status">{notice}<button type="button" aria-label="Dismiss notification" onClick={() => setNotice("")}>×</button></div>}
+    {!editor ? <>
+      <header className="template-library-heading"><div><p className="template-kicker">Mail merge</p><h2>Choose a template</h2><p>Open the document you want to update. Your Word layout stays visible while you edit.</p></div><button type="button" className="btn btn-outline" disabled={locked} onClick={() => setShowImport(!showImport)} aria-expanded={showImport}>Add template</button></header>
+      {showImport && <form className="template-upload" onSubmit={importFiles}><label>Template name<input name="upload-name" autoComplete="off" placeholder="Optional" value={uploadName} onChange={e => setUploadName(e.target.value)} maxLength={120} disabled={busy} /></label><label>Word document or ZIP pack<input type="file" accept=".docx,.doc,.zip" required disabled={busy} onChange={e => setUploadFile(e.target.files?.[0] ?? null)} /></label><p>Word: up to 15 MB. ZIP: up to 35 MB. Recoverable Word formatting issues are repaired automatically; the import summary lists changes and files needing review.</p><button className="btn btn-primary" disabled={busy || !uploadFile}>{busy ? "Adding…" : "Add to library"}</button></form>}
+      <div className="template-library-tools"><div className="template-categories" aria-label="Template category">{["All", "Tenancy", "TNB", "PBA", "Authorisation"].map(item => <button type="button" key={item} aria-pressed={group === item} onClick={() => setGroup(item)}>{item}</button>)}</div><label><span className="sr-only">Search templates</span><input name="template-search" type="search" autoComplete="off" placeholder="Find a template…" value={search} onChange={e => setSearch(e.target.value)} /></label></div>
+      {opening && <p role="status">Opening document…</p>}
+      <div className="template-library-rows">{loading ? <p className="template-empty" role="status">Loading templates…</p> : !visibleTemplates.length ? <div className="template-empty"><h3>{templates.length ? "No matching templates" : "Add your first template"}</h3><p>{templates.length ? "Try another search or category." : "Upload a Word document to get started."}</p>{error && <button type="button" className="btn btn-outline" onClick={() => void load()}>Retry</button>}</div> : visibleTemplates.map(template => <button type="button" key={template.id} className="template-library-row" disabled={locked} onClick={() => void open(template)}><span className="template-file-symbol" aria-hidden="true">W</span><span className="template-row-name"><strong>{template.name}</strong><small>{category(template.name)} · Word document</small></span><span className="template-open-label">Open <span aria-hidden="true">→</span></span></button>)}</div>
+      <details className="template-library-audit"><summary>Check fields across the library</summary><p>For template maintenance: find missing mappings or fields that may not match a company or person.</p><button type="button" className="btn btn-outline btn-sm" disabled={scanning || locked || loading} onClick={() => void scan()}>{scanning ? "Checking…" : "Check templates"}</button>{auditRows && <><p>{auditRows.filter(row => row.status !== "mapped").length} of {auditRows.length} templates have items to review.</p><div className="template-audit-results">{auditRows.filter(row => row.status !== "mapped").map(row => <button key={row.id} type="button" disabled={locked} onClick={() => { const template = templates.find(t => t.id === row.id); if (template) void open(template); }}>{row.name}<span>Open to review →</span></button>)}</div></>}</details>
+    </> : <>
+      <header className="template-document-heading"><button type="button" className="btn btn-ghost btn-sm" onClick={leave} disabled={locked}>← Templates</button><div className="template-document-title"><h2 ref={titleRef} tabIndex={-1}>{name}</h2><span role="status">{dirty ? "Unsaved changes" : "Saved template"}</span></div><button type="button" className="btn btn-primary" disabled={locked || !dirty || !name.trim()} onClick={() => void save()}>{busy ? "Working…" : "Save changes"}</button></header>
+      <nav className="template-document-toolbar" aria-label="Document tools"><div className="template-mode"><button type="button" aria-pressed={mode === "edit"} onClick={() => setMode("edit")}>Edit document</button><button type="button" aria-pressed={mode === "preview"} onClick={() => setMode("preview")}>Preview</button></div><div className="template-secondary-tools"><button type="button" className="btn btn-ghost btn-sm" aria-pressed={review} onClick={() => setReview(!review)}>Review fields{issues > 0 && <span className="template-issue-dot" aria-label={`${issues} items to review`} />}</button><label className="template-zoom"><span className="sr-only">Document zoom</span><select aria-label="Document zoom" value={fit ? "fit" : "actual"} onChange={e => setFit(e.target.value === "fit")}><option value="fit">Fit page</option><option value="actual">100%</option></select></label><button type="button" className="btn btn-ghost btn-sm" aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}>More</button></div></nav>
+      {showOptions && <div className="template-options"><label>Template name<input autoComplete="off" name="template-name" value={name} onChange={e => setName(e.target.value)} maxLength={120} disabled={locked} /></label><button type="button" className="btn btn-outline btn-sm" disabled={locked} onClick={() => void download()}>Download saved Word</button><button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={() => { if (dirty) setPending("reload"); else void open(editor.template); }}>Reload saved version</button><button type="button" className="btn btn-ghost btn-sm template-delete" disabled={locked} onClick={() => setPending("delete")}>Delete template</button></div>}
+      {mode === "preview" && <form className="template-preview-record" onSubmit={e => { e.preventDefault(); const id = agreementInput.trim() ? Number(agreementInput) : undefined; if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) { setError("Enter a valid agreement ID."); return; } setUseSample(false); setAgreementId(id); setPreviewAttempt(n => n + 1); }}><label htmlFor="template-agreement">Fill with agreement</label><input id="template-agreement" name="agreement-id" type="number" min="1" step="1" placeholder="Agreement ID" value={agreementInput} onChange={e => setAgreementInput(e.target.value)} /><button className="btn btn-outline btn-sm" disabled={previewLoading}>Preview agreement</button><button type="button" className="btn btn-outline btn-sm" disabled={previewLoading} onClick={() => { setAgreementId(undefined); setAgreementInput(""); setUseSample(true); setPreviewAttempt(n => n + 1); }}>Use sample data</button><span role="status">{useSample ? "Fictional sample only · nothing is saved. Unfilled details remain visible." : agreementId ? `Showing agreement #${agreementId}. Unfilled details remain visible.` : "Choose an agreement or try sample data."}</span></form>}
+      <p className="template-document-instruction">{mode === "edit" ? "Click the wording on the page to edit it. Your original document layout is retained." : "Review the document before saving. Browser pagination may differ slightly from Word."}<span aria-live="polite">{previewLoading ? "Updating preview…" : ""}</span></p>
+      {previewError && <div className="alert-error" role="alert">{previewError}<button type="button" className="btn btn-outline btn-sm" onClick={() => setPreviewAttempt(n => n + 1)}>Retry preview</button></div>}
+      <div className={`template-document-layout${mode === "preview" && !review ? " preview-only" : ""}`}>
+        <WordTemplateCanvas blob={previewBlob} editable={mode === "edit" && !locked && !previewLoading} selected={selected[0] ?? null} fit={fit} onSelect={selectText} />
+        {(mode === "edit" || review) && <aside className="template-edit-panel" aria-label={review ? "Review template fields" : "Edit selected text"}>
+          {review ? <><div className="template-panel-heading"><h3>Review fields</h3><button type="button" aria-label="Close field review" onClick={() => setReview(false)}>×</button></div><p className="template-panel-help">Check each detail in context. Some fields are intended for manual entry when generating a document.</p>
+            {!issues && <p className="template-review-clear">All existing fields are recognised. Use Preview with an agreement to check its values.</p>}
+            {malformed.map(block => <div className="template-field-problem" key={block.id}><strong>Incomplete detail tag</strong><p>Check the braces around the detail in this text.</p><button type="button" className="btn btn-outline btn-sm" onClick={() => selectText([blocks.findIndex(b => b.id === block.id)])}>Edit text</button></div>)}
+            {identity.map(item => <div className="template-field-problem" key={item.key}><strong>{fieldName(item.key)} is a personal field</strong><p>This is a company template. Check whether the wording needs company or representative details.</p><button type="button" className="template-link" onClick={() => locateField(item.key)}>Show on page</button><button type="button" className="btn btn-outline btn-sm" disabled={locked} onClick={() => replaceField(item.key, item.target)}>Use {fieldName(item.target).toLowerCase()}</button></div>)}
+            {custom.map(key => <div className="template-field-problem" key={key}><label htmlFor={`field-${key}`}>What should “{fieldName(key)}” use?</label><p>Keep it for manual entry, or connect it to an agreement detail.</p><button type="button" className="template-link" onClick={() => locateField(key)}>Show on page</button><select id={`field-${key}`} disabled={locked} value={mapping[key] ?? ""} onChange={e => setMapping(current => ({ ...current, [key]: e.target.value }))}><option value="">Keep as manual entry</option>{fields.map(field => <option key={field.key} value={field.key}>{field.label}</option>)}</select><button type="button" className="btn btn-outline btn-sm" disabled={!mapping[key] || locked} onClick={() => replaceField(key, mapping[key])}>Connect detail</button></div>)}
+          </> : !selected.length ? <div className="template-click-help"><span aria-hidden="true">↖</span><h3>Start with the document</h3><p>Click any wording on the page to edit it here.</p><p>You can add agreement details such as tenant name or rental amount at the cursor.</p></div> : <><div className="template-panel-heading"><h3>Edit selected text</h3><button type="button" aria-label="Close text editor" onClick={() => setSelected([])}>×</button></div><p className="template-panel-help">Changes appear on the page. Save when you are done.</p>{selected.map((index, order) => blocks[index] && <label className="template-selected-text" key={blocks[index].id}> {selected.length === 1 ? "Wording" : `Wording ${order + 1}`}<textarea ref={el => { if (el) inputs.current.set(index, el); else inputs.current.delete(index); }} name={`wording-${index}`} value={blocks[index].text} disabled={locked} maxLength={20000} rows={Math.min(14, Math.max(4, Math.ceil(blocks[index].text.length / 34)))} onChange={e => updateText(index, e.target.value.replace(/[\r\n\t]/g, " "))} onFocus={e => { setActiveText(index); selection.current = { start: e.target.selectionStart, end: e.target.selectionEnd }; }} onSelect={e => { selection.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }} /></label>)}<div className="template-insert-detail"><label htmlFor="insert-detail">Add an agreement detail</label><select id="insert-detail" value={insertField} onChange={e => setInsertField(e.target.value)} disabled={locked}><option value="">Choose a detail…</option>{fields.map(field => <option key={field.key} value={field.key}>{field.label}</option>)}</select><button type="button" className="btn btn-outline" onClick={insert} disabled={!insertField || activeText === null || locked}>Insert at cursor</button><p>Existing font styles are kept. Edit page layout and new paragraphs in Word.</p></div></>}
+        </aside>}
+      </div>
+    </>}
+    <ConfirmationDialog open={pending !== null} kicker={pending === "delete" ? "Shared template" : "Unsaved changes"} title={pending === "delete" ? "Delete this template?" : "Discard your unsaved changes?"} description={pending === "delete" ? "This removes the template from the shared library. Existing generated documents are unaffected." : "Your changes have not been saved. Cancel to continue editing, or discard them to continue."} confirmLabel={pending === "delete" ? "Delete template" : "Discard changes"} danger={pending === "delete"} busy={busy} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
+  </section>;
 }
