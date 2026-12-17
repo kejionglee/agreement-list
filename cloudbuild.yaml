@@ -116,6 +116,10 @@ steps:
           --remove-env-vars DATABASE_URL,APP_SECRET_KEY \
           --update-env-vars APP_ENV=production \
           --update-secrets "DATABASE_URL=${_DATABASE_URL_SECRET}:latest,APP_SECRET_KEY=${_APP_SECRET_KEY_SECRET}:latest"
+        gcloud run services update-traffic "${_SERVICE}" \
+          --project "${PROJECT_ID}" \
+          --region "${_REGION}" \
+          --to-latest
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     id: "verify-and-rollback"
