@@ -270,6 +270,28 @@ def _clean_widths(values: Optional[dict]) -> Optional[dict[str, int]]:
     return cleaned
 
 
+def _clean_room_options(values: Optional[list[str]]) -> Optional[list[str]]:
+    if values is None:
+        return None
+    if len(values) > 200:
+        raise HTTPException(status_code=422, detail="Room options are limited to 200 items")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        if not isinstance(raw, str):
+            raise HTTPException(status_code=422, detail="Room options must be text")
+        item = re.sub(r"\s+", " ", raw).strip()
+        if not item:
+            continue
+        if len(item) > 100:
+            raise HTTPException(status_code=422, detail="Each room option must be 100 characters or fewer")
+        key = item.casefold()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(item)
+    return cleaned
+
+
 @app.on_event("startup")
 def on_startup():
     run_migrations()
@@ -360,11 +382,12 @@ def get_prefs(
 ):
     prefs = db.query(models.UserPrefs).filter(models.UserPrefs.user_id == current_user.id).first()
     if not prefs:
-        return {"column_order": None, "visible_cols": None, "col_widths": None}
+        return {"column_order": None, "visible_cols": None, "col_widths": None, "room_options": None}
     return {
         "column_order": _load_json(prefs.column_order),
         "visible_cols": _load_json(prefs.visible_cols),
         "col_widths": _load_json(prefs.col_widths),
+        "room_options": _load_json(prefs.room_options),
     }
 
 
@@ -384,6 +407,8 @@ def save_prefs(
         prefs.visible_cols = json.dumps(_clean_column_list(data.visible_cols))
     if data.col_widths is not None:
         prefs.col_widths = json.dumps(_clean_widths(data.col_widths))
+    if data.room_options is not None:
+        prefs.room_options = json.dumps(_clean_room_options(data.room_options))
     try:
         db.commit()
     except IntegrityError:

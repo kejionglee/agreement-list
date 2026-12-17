@@ -15,7 +15,7 @@ import unicodedata
 import zipfile
 import zlib
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from html import escape, unescape
 from typing import Any, Iterable
 from urllib.parse import unquote, urlsplit
@@ -198,14 +198,15 @@ _FIELD_GROUPS: list[tuple[str, tuple[str, ...]]] = [
         "tenant_b_no", "pba", "meter",
         "tenant_emergency_name", "tenant_emergency_phone",
         "tenant_emergency_relationship", "tenant_race", "tenant_nationality",
-        "tenant_duration_months", "tenant_duration_years", "tenant_rental",
-        "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
-        "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer",
-        "tenant_booking_fee", "tenant_outstanding",
+        "tenant_duration_months", "tenant_duration_months_words",
+        "tenant_duration_years", "tenant_duration_years_words",
+        "tenant_rental", "tenant_deposit", "tenant_utilities_deposit",
+        "tenant_key_deposit", "tenant_agent_fee", "tenant_stamping_fee",
+        "tenant_job", "tenant_employer", "tenant_booking_fee", "tenant_outstanding",
     )),
     ("Premises", (
         "premises_address", "demised_premises", "demised_type",
-        "demised_block_building", "demised_unit_level", "demised_street",
+        "demised_block_building", "demised_unit_level", "room_no", "demised_street",
         "demised_city", "demised_state", "demised_postcode",
     )),
     ("Agreement", (
@@ -214,7 +215,19 @@ _FIELD_GROUPS: list[tuple[str, tuple[str, ...]]] = [
         "listed", "pbb", "authorised_name", "authorised_ic",
         "authorised_add", "relationship", "year", "month",
     )),
-    ("Financials", tuple(sorted(_CURRENCY_FIELDS | _PERCENT_FIELDS)) + ("tenant_rental_amount",)),
+    ("Financials", tuple(sorted(_CURRENCY_FIELDS | _PERCENT_FIELDS)) + (
+        "tenant_rental_amount",
+        "tenant_deposit_amount",
+        "tenant_utilities_deposit_amount",
+        "tenant_rental_words",
+        "tenant_deposit_words",
+        "tenant_utilities_deposit_words",
+        "tenant_key_deposit_words",
+        "tenant_booking_fee_words",
+        "tenant_agent_fee_words",
+        "tenant_stamping_fee_words",
+        "tenant_outstanding_words",
+    )),
     ("Alternate owner", (
         "alternate_owner", "alternate_owner_ic", "a_owner_bank",
         "a_owner_bank_ac",
@@ -228,11 +241,22 @@ _FIELD_LABEL_OVERRIDES = {
     "landlord_name": "Landlord display name",
     "tenant_name": "Tenant display name",
     "premises_address": "Premises address",
+    "room_no": "Room number",
     "agreement_type": "Agreement type",
     "l_company": "Landlord company",
     "l_co_no": "Landlord company number",
     "pbb": "PBB",
     "pba": "PBA",
+    "tenant_rental_words": "Tenant rental (in words)",
+    "tenant_deposit_words": "Tenant deposit (in words)",
+    "tenant_utilities_deposit_words": "Tenant utilities deposit (in words)",
+    "tenant_key_deposit_words": "Tenant key deposit (in words)",
+    "tenant_booking_fee_words": "Tenant booking fee (in words)",
+    "tenant_agent_fee_words": "Tenant agent fee (in words)",
+    "tenant_stamping_fee_words": "Tenant stamping fee (in words)",
+    "tenant_outstanding_words": "Tenant outstanding (in words)",
+    "tenant_duration_years_words": "Tenant duration years (in words)",
+    "tenant_duration_months_words": "Tenant duration months (in words)",
 }
 
 _NATIVE_FIELD_ALIASES = {
@@ -559,8 +583,10 @@ def merge_field_catalog() -> list[dict[str, str]]:
                 description = "Formatted as Malaysian Ringgit, for example RM 1,250.00."
             elif key in _PERCENT_FIELDS:
                 description = "Formatted as a percentage, for example 10%."
-            elif key == "tenant_rental_amount":
-                description = "Rental amount without an RM prefix, for example 1,250.00."
+            elif key in {"tenant_rental_amount", "tenant_deposit_amount", "tenant_utilities_deposit_amount"}:
+                description = "Amount without an RM prefix, for example 1,250.00."
+            elif key.endswith("_words"):
+                description = "Spelled out in words, for example One Thousand Five Hundred."
             elif key.endswith("_short"):
                 description = "Date formatted as DD/MM/YYYY."
             elif key.endswith("_iso"):
@@ -1541,6 +1567,88 @@ def _plain_text(value: Any) -> str:
     return re.sub(r"\s+", " ", rendered).strip()
 
 
+_ONES = (
+    "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+    "Seventeen", "Eighteen", "Nineteen",
+)
+_TENS = (
+    "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety",
+)
+_SCALES = (
+    (1_000_000_000_000, "Trillion"),
+    (1_000_000_000, "Billion"),
+    (1_000_000, "Million"),
+    (1_000, "Thousand"),
+)
+
+
+def _under_thousand_to_words(number: int) -> str:
+    parts: list[str] = []
+    hundreds, remainder = divmod(number, 100)
+    if hundreds:
+        parts.append(f"{_ONES[hundreds]} Hundred")
+    if remainder:
+        if hundreds:
+            parts.append("And")
+        if remainder < 20:
+            parts.append(_ONES[remainder])
+        else:
+            tens, ones = divmod(remainder, 10)
+            parts.append(_TENS[tens] if not ones else f"{_TENS[tens]} {_ONES[ones]}")
+    return " ".join(parts)
+
+
+def _int_to_words(number: int) -> str:
+    if number == 0:
+        return "Zero"
+    if number < 0:
+        return f"Minus {_int_to_words(-number)}"
+    parts: list[str] = []
+    remainder = number
+    for scale_value, scale_name in _SCALES:
+        chunk, remainder = divmod(remainder, scale_value)
+        if chunk:
+            parts.append(f"{_under_thousand_to_words(chunk)} {scale_name}")
+    if remainder:
+        if parts and remainder < 100:
+            parts.append("And")
+        parts.append(_under_thousand_to_words(remainder))
+    return " ".join(parts)
+
+
+def _format_amount_words(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    amount = Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    negative = amount < 0
+    amount = abs(amount)
+    whole = int(amount)
+    cents = int((amount - whole) * 100)
+    if whole and cents:
+        rendered = f"{_int_to_words(whole)} And Cents {_int_to_words(cents)}"
+    elif cents:
+        rendered = f"Cents {_int_to_words(cents)}"
+    else:
+        rendered = _int_to_words(whole)
+    return f"Minus {rendered}" if negative else rendered
+
+
+def _format_count_words(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    try:
+        return _int_to_words(int(value))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _format_plain_amount(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    return f"{Decimal(value):,.2f}"
+
+
 def _format_currency(value: Any) -> str:
     if value is None or value == "":
         return ""
@@ -1615,7 +1723,10 @@ def agreement_merge_values(
     )
     values["tenant_duration_years"] = _plain_text(duration_years)
     values["tenant_duration_months"] = _plain_text(duration_months)
+    values["tenant_duration_years_words"] = _format_count_words(duration_years)
+    values["tenant_duration_months_words"] = _format_count_words(duration_months)
 
+    outstanding_raw = calculate_outstanding(agreement)
     today = date.today()
     values.update({
         "agreement_id": str(agreement.id),
@@ -1629,11 +1740,17 @@ def agreement_merge_values(
         "start_date_iso": _format_date(agreement.start_date, "iso"),
         "end_date_short": _format_date(agreement.end_date, "short"),
         "end_date_iso": _format_date(agreement.end_date, "iso"),
-        "tenant_rental_amount": (
-            f"{Decimal(agreement.tenant_rental):,.2f}"
-            if agreement.tenant_rental not in {None, ""}
-            else ""
-        ),
+        "tenant_rental_amount": _format_plain_amount(agreement.tenant_rental),
+        "tenant_deposit_amount": _format_plain_amount(agreement.tenant_deposit),
+        "tenant_utilities_deposit_amount": _format_plain_amount(agreement.tenant_utilities_deposit),
+        "tenant_rental_words": _format_amount_words(agreement.tenant_rental),
+        "tenant_deposit_words": _format_amount_words(agreement.tenant_deposit),
+        "tenant_utilities_deposit_words": _format_amount_words(agreement.tenant_utilities_deposit),
+        "tenant_key_deposit_words": _format_amount_words(agreement.tenant_key_deposit),
+        "tenant_booking_fee_words": _format_amount_words(agreement.tenant_booking_fee),
+        "tenant_agent_fee_words": _format_amount_words(agreement.tenant_agent_fee),
+        "tenant_stamping_fee_words": _format_amount_words(agreement.tenant_stamping_fee),
+        "tenant_outstanding_words": _format_amount_words(outstanding_raw),
     })
 
     custom_values = custom_fields or {}

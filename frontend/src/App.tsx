@@ -51,7 +51,7 @@ const ALL_COLUMNS = [
   "tenant_rental", "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
   "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer", "tenant_booking_fee",
   "tenant_outstanding", "pba", "meter", "tenant_bank", "tenant_b_no",
-  "demised_premises", "demised_type", "demised_block_building", "demised_unit_level",
+  "demised_premises", "demised_type", "demised_block_building", "demised_unit_level", "room_no",
   "demised_street", "demised_city", "demised_state", "demised_postcode",
   "start_date", "end_date", "authorised_name", "authorised_ic", "authorised_add",
   "relationship", "seller_closed_amount", "seller_pct", "seller_adjustment", "buyer_closed_amount", "buyer_pct", "buyer_adjustment",
@@ -835,6 +835,7 @@ export default function App() {
 
   const resizeState = useRef<{ col: string; startX: number; startWidth: number; pointerId: number } | null>(null);
   const colWidthsRef = useRef<Record<string, number>>({});
+  const [roomOptions, setRoomOptions] = useState<string[]>([]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -984,6 +985,9 @@ export default function App() {
       if (prefs.col_widths) {
         setColWidths(prefs.col_widths);
         colWidthsRef.current = prefs.col_widths;
+      }
+      if (Array.isArray(prefs.room_options)) {
+        setRoomOptions(prefs.room_options);
       }
     }).catch(() => {
       if (!cancelled) setNotice("Your default table layout is being used.");
@@ -2913,7 +2917,17 @@ export default function App() {
                   {formError}
                 </div>
               )}
-              <PropertyFields form={form} onChange={updateFormField} />
+              <PropertyFields
+                form={form}
+                onChange={updateFormField}
+                roomOptions={roomOptions}
+                onRoomOptionsChange={(next) => {
+                  setRoomOptions(next);
+                  savePrefs({ room_options: next }).catch(() => {
+                    setNotice("Could not save room number options. Please try again.");
+                  });
+                }}
+              />
 
               {/* 2. Agreement Dates & Type (rendered from FORM_GROUPS, will appear first in the rest) */}
               {FORM_GROUPS.filter((g) => g.label === "Agreement Dates & Type").map((group) => (

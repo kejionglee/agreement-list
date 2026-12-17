@@ -37,6 +37,7 @@ NEW_COLUMNS = [
     ("demised_type", "VARCHAR(50)"),
     ("demised_block_building", "VARCHAR(255)"),
     ("demised_unit_level", "VARCHAR(100)"),
+    ("room_no", "VARCHAR(100)"),
     ("demised_street", "VARCHAR(255)"),
     ("demised_city", "VARCHAR(100)"),
     ("demised_state", "VARCHAR(100)"),
@@ -55,6 +56,7 @@ NEW_COLUMNS = [
 
 USER_PREFS_COLUMNS = [
     ("col_widths", "TEXT"),
+    ("room_options", "TEXT"),
 ]
 
 DOCUMENT_TEMPLATE_COLUMNS = [

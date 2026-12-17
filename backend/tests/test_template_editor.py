@@ -265,3 +265,29 @@ class TemplateEditorTests(unittest.TestCase):
             reloaded = main.get_template_editor(template.id, None, db, None)
             self.assertEqual(reloaded['template']['category'], 'Room Tenancy')
         engine.dispose()
+
+    def test_room_no_and_amount_in_words_merge_fields(self):
+        from datetime import date
+        agreement = models.Agreement(
+            id=7,
+            room_no='PIII-3A',
+            start_date=date(2026, 1, 1),
+            end_date=date(2027, 12, 31),
+            tenant_rental=Decimal('300'),
+            tenant_deposit=Decimal('1500.50'),
+            tenant_utilities_deposit=Decimal('300'),
+            tenant_key_deposit=Decimal('100'),
+            tenant_booking_fee=Decimal('500'),
+            tenant_agent_fee=Decimal('0'),
+            tenant_stamping_fee=Decimal('120'),
+        )
+        values = doc.agreement_merge_values(agreement)
+        self.assertEqual(values['room_no'], 'PIII-3A')
+        self.assertEqual(values['tenant_rental_words'], 'Three Hundred')
+        self.assertEqual(values['tenant_deposit_words'], 'One Thousand Five Hundred And Cents Fifty')
+        self.assertEqual(values['tenant_utilities_deposit_words'], 'Three Hundred')
+        self.assertEqual(values['tenant_deposit_amount'], '1,500.50')
+        self.assertEqual(values['tenant_utilities_deposit_amount'], '300.00')
+        self.assertEqual(values['tenant_duration_years_words'], 'Two')
+        self.assertEqual(values['tenant_duration_months_words'], 'Twenty Four')
+        self.assertEqual(main._clean_room_options([' PIII-3A ', 'pIII-3a', 'Room 1', '']), ['PIII-3A', 'Room 1'])

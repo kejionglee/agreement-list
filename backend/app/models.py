@@ -21,6 +21,7 @@ class UserPrefs(Base):
     column_order = Column(Text, nullable=True)   # JSON array
     visible_cols = Column(Text, nullable=True)   # JSON array
     col_widths = Column(Text, nullable=True)     # JSON object {col: width}
+    room_options = Column(Text, nullable=True)   # JSON array of custom room numbers
 
 
 class ColumnView(Base):
@@ -96,6 +97,7 @@ class Agreement(Base):
     demised_type = Column(String(50), nullable=True)  # Shop, Office, Unit, Land, etc.
     demised_block_building = Column(String(255), nullable=True)
     demised_unit_level = Column(String(100), nullable=True)
+    room_no = Column(String(100), nullable=True)
     demised_street = Column(String(255), nullable=True)
     demised_city = Column(String(100), nullable=True)
     demised_state = Column(String(100), nullable=True)

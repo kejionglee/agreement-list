@@ -116,6 +116,7 @@ export interface UserPrefs {
   column_order: string[] | null;
   visible_cols: string[] | null;
   col_widths: Record<string, number> | null;
+  room_options: string[] | null;
 }
 
 export async function login(email: string, password: string): Promise<AuthUser> {
