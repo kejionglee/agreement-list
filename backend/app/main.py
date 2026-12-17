@@ -159,9 +159,10 @@ def _validate_stored_template(template: models.DocumentTemplate) -> bytes:
     kind = (getattr(template, "file_kind", None) or "docx").casefold()
     try:
         if kind == "docx":
-            # Legacy rows may predate native-field masking. Never redistribute
-            # cached sample values even when the original row is otherwise safe.
-            return document_templates.mask_native_merge_fields(template.file_data)
+            # Legacy rows may predate native-field masking or AlternateContent sync.
+            masked = document_templates.mask_native_merge_fields(template.file_data)
+            synced, _ = template_editor.sync_alternate_content(masked)
+            return synced
         elif kind == "pdf":
             document_templates.validate_pdf(template.file_data)
         else:

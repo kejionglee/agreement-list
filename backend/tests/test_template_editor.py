@@ -82,6 +82,42 @@ class TemplateEditorTests(unittest.TestCase):
             self.assertEqual(pxml.count(b'w:name="merge_edit_0"'), 2)
             self.assertEqual(pxml.count(b'w:name="merge_edit_1"'), 1)
 
+    def test_backfill_syncs_diverged_alternate_content_templates(self):
+        from app import migrate
+        diverged = self.fixture(
+            '<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+            '<mc:Choice Requires="wps"><w:drawing><w:txbxContent><w:p><w:r><w:t>{{l_company}}</w:t></w:r></w:p></w:txbxContent></w:drawing></mc:Choice>'
+            '<mc:Fallback><w:pict><w:txbxContent><w:p><w:r><w:t>{{landlord_rep_name}}</w:t></w:r></w:p></w:txbxContent></w:pict></mc:Fallback>'
+            '</mc:AlternateContent></w:r></w:p>'
+        )
+        synced, changed = editor.sync_alternate_content(diverged)
+        self.assertTrue(changed)
+        self.assertEqual(doc.extract_placeholders(synced), ['landlord_rep_name'])
+        with zipfile.ZipFile(io.BytesIO(synced)) as archive:
+            xml = archive.read('word/document.xml')
+            self.assertEqual(xml.count(b'{{landlord_rep_name}}'), 2)
+            self.assertNotIn(b'{{l_company}}', xml)
+        again, changed_again = editor.sync_alternate_content(synced)
+        self.assertFalse(changed_again)
+        self.assertEqual(again, synced)
+
+        engine = create_engine('sqlite:///:memory:')
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            template = models.DocumentTemplate(
+                name='Diverged', file_name='diverged.docx', file_kind='docx',
+                content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                file_size=len(diverged), file_data=diverged, placeholders_json='["l_company","landlord_rep_name"]',
+            )
+            db.add(template); db.commit()
+            with engine.begin() as conn:
+                migrate._backfill_diverged_templates(conn)
+            db.refresh(template)
+            self.assertEqual(doc.extract_placeholders(template.file_data), ['landlord_rep_name'])
+            self.assertEqual(template.placeholders_json, '["landlord_rep_name"]')
+            self.assertEqual(template.file_size, len(template.file_data))
+        engine.dispose()
+
     def test_parenthesized_company_template_names_detected_in_sample_and_audit(self):
         from app.template_sample import sample_agreement
         sample = sample_agreement('TNB-Surat Masuk Awal - Company (Owner) vs Company (Tenant)')

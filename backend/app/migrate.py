@@ -110,6 +110,8 @@ def _migrate_sqlite() -> None:
                 "WHERE seller_closed_amount IS NULL AND closed_amount IS NOT NULL"
             ))
 
+        _backfill_diverged_templates(conn)
+
 
 def _migrate_postgresql() -> None:
     with engine.begin() as conn:
@@ -140,3 +142,36 @@ def _migrate_postgresql() -> None:
                 "SET seller_closed_amount = closed_amount "
                 "WHERE seller_closed_amount IS NULL AND closed_amount IS NOT NULL"
             ))
+
+        _backfill_diverged_templates(conn)
+
+
+def _backfill_diverged_templates(conn) -> None:
+    """Sync stored DOCX templates whose mc:Choice text boxes diverged from mc:Fallback."""
+    from app import document_templates, template_editor
+
+    rows = conn.execute(text(
+        "SELECT id, file_data FROM document_templates "
+        "WHERE file_data IS NOT NULL AND (file_kind IS NULL OR lower(file_kind) = 'docx')"
+    )).fetchall()
+    for template_id, raw_data in rows:
+        try:
+            synced, changed = template_editor.sync_alternate_content(bytes(raw_data))
+            if not changed:
+                continue
+            placeholders = document_templates.extract_placeholders(synced)
+            conn.execute(
+                text(
+                    "UPDATE document_templates "
+                    "SET file_data = :data, file_size = :size, placeholders_json = :placeholders "
+                    "WHERE id = :id"
+                ),
+                {
+                    "id": template_id,
+                    "data": synced,
+                    "size": len(synced),
+                    "placeholders": document_templates.placeholders_to_json(placeholders),
+                },
+            )
+        except document_templates.TemplateValidationError:
+            continue

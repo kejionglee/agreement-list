@@ -211,6 +211,32 @@ def edit_blocks(data: bytes, changes: dict[str, str]) -> bytes:
     return result
 
 
+def sync_alternate_content(data: bytes) -> tuple[bytes, bool]:
+    """Sync mc:Choice text boxes to match mc:Fallback when an older browser edit diverged them."""
+    doc.validate_docx(data)
+    changed = False
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            xml = source.read(info)
+            if doc._DOCUMENT_PART_RE.match(info.filename):
+                pending = []
+                for _, targets in _blocks(xml, info.filename):
+                    if len(targets) == 2 and targets[0]['text'] != targets[1]['text']:
+                        choice_seg, fallback_seg = targets
+                        pending.append((choice_seg['start'], choice_seg['end'], choice_seg['nodes'], fallback_seg['text']))
+                if pending:
+                    changed = True
+                    for start, end, nodes, value in sorted(pending, key=lambda item: item[0], reverse=True):
+                        xml = xml[:start] + _edit_fragment(xml[start:end], nodes, value) + xml[end:]
+            target.writestr(info, xml)
+    if not changed:
+        return data, False
+    result = output.getvalue()
+    doc.validate_docx(result)
+    return result, True
+
+
 def audit(data: bytes, agreement=None, template_name: str = "") -> dict:
     blocks = read_blocks(data)
     placeholders = doc.extract_placeholders(data)
