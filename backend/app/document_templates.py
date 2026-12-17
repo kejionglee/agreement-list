@@ -219,6 +219,8 @@ _FIELD_GROUPS: list[tuple[str, tuple[str, ...]]] = [
         "tenant_rental_amount",
         "tenant_deposit_amount",
         "tenant_utilities_deposit_amount",
+        "tenant_key_deposit_amount",
+        "tenant_stamping_fee_amount",
         "tenant_rental_words",
         "tenant_deposit_words",
         "tenant_utilities_deposit_words",
@@ -263,6 +265,13 @@ _NATIVE_FIELD_ALIASES = {
     "addere": "address",
     "adderess": "address",
     "rental": "tenant_rental_amount",
+    "deposit": "tenant_deposit_amount",
+    "acess_card_dpt": "tenant_key_deposit_amount",
+    "access_card_dpt": "tenant_key_deposit_amount",
+    "stamping_fee": "tenant_stamping_fee_amount",
+    "duration_m": "tenant_duration_months",
+    "duration_y": "tenant_duration_years",
+    "tenant_ic2": "tenant_ic",
     "tenant__add": "tenant_address",
     "tenant__address": "tenant_address",
 }
@@ -583,7 +592,13 @@ def merge_field_catalog() -> list[dict[str, str]]:
                 description = "Formatted as Malaysian Ringgit, for example RM 1,250.00."
             elif key in _PERCENT_FIELDS:
                 description = "Formatted as a percentage, for example 10%."
-            elif key in {"tenant_rental_amount", "tenant_deposit_amount", "tenant_utilities_deposit_amount"}:
+            elif key in {
+                "tenant_rental_amount",
+                "tenant_deposit_amount",
+                "tenant_utilities_deposit_amount",
+                "tenant_key_deposit_amount",
+                "tenant_stamping_fee_amount",
+            }:
                 description = "Amount without an RM prefix, for example 1,250.00."
             elif key.endswith("_words"):
                 description = "Spelled out in words, for example One Thousand Five Hundred."
@@ -1195,7 +1210,7 @@ def extract_placeholders(data: bytes) -> list[str]:
 
 
 def custom_placeholders(placeholders: Iterable[str]) -> list[str]:
-    return sorted(set(placeholders) - KNOWN_MERGE_FIELDS)
+    return sorted(set(placeholders) - KNOWN_MERGE_FIELDS - set(_NATIVE_FIELD_ALIASES))
 
 
 def _locate_text_node(lengths: list[int], position: int) -> tuple[int, int]:
@@ -1743,6 +1758,8 @@ def agreement_merge_values(
         "tenant_rental_amount": _format_plain_amount(agreement.tenant_rental),
         "tenant_deposit_amount": _format_plain_amount(agreement.tenant_deposit),
         "tenant_utilities_deposit_amount": _format_plain_amount(agreement.tenant_utilities_deposit),
+        "tenant_key_deposit_amount": _format_plain_amount(agreement.tenant_key_deposit),
+        "tenant_stamping_fee_amount": _format_plain_amount(agreement.tenant_stamping_fee),
         "tenant_rental_words": _format_amount_words(agreement.tenant_rental),
         "tenant_deposit_words": _format_amount_words(agreement.tenant_deposit),
         "tenant_utilities_deposit_words": _format_amount_words(agreement.tenant_utilities_deposit),
@@ -1752,6 +1769,10 @@ def agreement_merge_values(
         "tenant_stamping_fee_words": _format_amount_words(agreement.tenant_stamping_fee),
         "tenant_outstanding_words": _format_amount_words(outstanding_raw),
     })
+
+    for alias, target in _NATIVE_FIELD_ALIASES.items():
+        if alias not in values:
+            values[alias] = values.get(target, "")
 
     custom_values = custom_fields or {}
     if len(custom_values) > MAX_CUSTOM_MERGE_FIELDS:
