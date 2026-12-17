@@ -165,7 +165,8 @@ export function TemplateWorkspace() {
     try {
       const result = await importDocumentTemplates(uploadName.trim() || uploadFile.name.replace(/\.(docx|doc|zip)$/i, ""), uploadFile, uploadCategory.trim());
       setTemplates(current => [...result.templates, ...current]); setUploadFile(null); setUploadName(""); setUploadCategory(""); setShowImport(false); setAuditRows(null);
-      setNotice(`Added ${result.templates.length} templates.${result.repairs?.length ? ` Automatically repaired: ${result.repairs.map(row => `${row.file_name}: ${row.changes.join("; ")}`).join(" · ")}.` : ""}${result.skipped.length ? ` Skipped: ${result.skipped.map(row => `${row.file_name}: ${row.reason}`).join("; ")}` : ""}`);
+      const unmapped = result.templates.filter(row => row.custom_placeholders.length > 0);
+      setNotice(`Added ${result.templates.length} ${result.templates.length === 1 ? "template" : "templates"}.${result.repairs?.length ? ` Automatically repaired: ${result.repairs.map(row => `${row.file_name}: ${row.changes.join("; ")}`).join(" · ")}.` : ""}${unmapped.length ? ` Fields needing review: ${unmapped.map(row => `${row.name} (${row.custom_placeholders.map(fieldName).join(", ")})`).join("; ")}.` : ""}${result.skipped.length ? ` Skipped: ${result.skipped.map(row => `${row.file_name}: ${row.reason}`).join("; ")}` : ""}`);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
   const scan = async () => {

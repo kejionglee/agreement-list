@@ -238,6 +238,22 @@ def sync_alternate_content(data: bytes) -> tuple[bytes, bool]:
     return result, True
 
 
+def canonicalize_alias_placeholders(data: bytes) -> tuple[bytes, bool]:
+    """Rewrite legacy alias placeholders (e.g. {{deposit}}) to canonical merge keys."""
+    doc.validate_docx(data)
+    changes = {}
+    for block in read_blocks(data):
+        updated = doc._PLACEHOLDER_RE.sub(
+            lambda m: '{{' + doc._NATIVE_FIELD_ALIASES.get(m.group(1).casefold(), m.group(1)) + '}}',
+            block['text'],
+        )
+        if updated != block['text']:
+            changes[block['id']] = updated
+    if not changes:
+        return data, False
+    return edit_blocks(data, changes), True
+
+
 def audit(data: bytes, agreement=None, template_name: str = "") -> dict:
     blocks = read_blocks(data)
     placeholders = doc.extract_placeholders(data)

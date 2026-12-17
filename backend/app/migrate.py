@@ -150,19 +150,22 @@ def _migrate_postgresql() -> None:
 
 
 def _backfill_diverged_templates(conn) -> None:
-    """Sync stored DOCX templates whose mc:Choice text boxes diverged from mc:Fallback."""
+    """Sync diverged mc:Choice/mc:Fallback text boxes and canonicalize alias tags on stored DOCX templates."""
     from app import document_templates, template_editor
 
     rows = conn.execute(text(
-        "SELECT id, file_data FROM document_templates "
+        "SELECT id, file_data, placeholders_json FROM document_templates "
         "WHERE file_data IS NOT NULL AND (file_kind IS NULL OR lower(file_kind) = 'docx')"
     )).fetchall()
-    for template_id, raw_data in rows:
+    for template_id, raw_data, stored_placeholders in rows:
         try:
-            synced, changed = template_editor.sync_alternate_content(bytes(raw_data))
-            if not changed:
+            current = bytes(raw_data)
+            synced, alt_changed = template_editor.sync_alternate_content(current)
+            canonical, alias_changed = template_editor.canonicalize_alias_placeholders(synced)
+            placeholders = document_templates.extract_placeholders(canonical)
+            placeholders_json = document_templates.placeholders_to_json(placeholders)
+            if not alt_changed and not alias_changed and placeholders_json == stored_placeholders:
                 continue
-            placeholders = document_templates.extract_placeholders(synced)
             conn.execute(
                 text(
                     "UPDATE document_templates "
@@ -171,9 +174,9 @@ def _backfill_diverged_templates(conn) -> None:
                 ),
                 {
                     "id": template_id,
-                    "data": synced,
-                    "size": len(synced),
-                    "placeholders": document_templates.placeholders_to_json(placeholders),
+                    "data": canonical,
+                    "size": len(canonical),
+                    "placeholders": placeholders_json,
                 },
             )
         except document_templates.TemplateValidationError:

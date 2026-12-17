@@ -296,3 +296,15 @@ class TemplateEditorTests(unittest.TestCase):
         self.assertEqual(values['stamping_fee'], '120.00')
         self.assertEqual(doc.custom_placeholders(['duration_m', 'deposit', 'acess_card_dpt', 'stamping_fee', 'tenant_ic2']), [])
         self.assertEqual(main._clean_room_options([' PIII-3A ', 'pIII-3a', 'Room 1', '']), ['PIII-3A', 'Room 1'])
+
+        legacy_doc = self.fixture(
+            '<w:p><w:r><w:t>{{duration_m}} {{deposit}} {{acess_card_dpt}} {{stamping_fee}} {{tenant_ic2}}</w:t></w:r></w:p>'
+        )
+        canonical, changed = editor.canonicalize_alias_placeholders(legacy_doc)
+        self.assertTrue(changed)
+        self.assertEqual(
+            doc.extract_placeholders(canonical),
+            ['tenant_deposit_amount', 'tenant_duration_months', 'tenant_ic', 'tenant_key_deposit_amount', 'tenant_stamping_fee_amount'],
+        )
+        _, changed_again = editor.canonicalize_alias_placeholders(canonical)
+        self.assertFalse(changed_again)
