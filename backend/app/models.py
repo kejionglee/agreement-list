@@ -98,6 +98,7 @@ class Agreement(Base):
     demised_block_building = Column(String(255), nullable=True)
     demised_unit_level = Column(String(100), nullable=True)
     room_no = Column(String(100), nullable=True)
+    carplate = Column(String(100), nullable=True)
     demised_street = Column(String(255), nullable=True)
     demised_city = Column(String(100), nullable=True)
     demised_state = Column(String(100), nullable=True)

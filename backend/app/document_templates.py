@@ -206,7 +206,7 @@ _FIELD_GROUPS: list[tuple[str, tuple[str, ...]]] = [
     )),
     ("Premises", (
         "premises_address", "demised_premises", "demised_type",
-        "demised_block_building", "demised_unit_level", "room_no", "demised_street",
+        "demised_block_building", "demised_unit_level", "room_no", "carplate", "demised_street",
         "demised_city", "demised_state", "demised_postcode",
     )),
     ("Agreement", (
@@ -246,6 +246,7 @@ _FIELD_LABEL_OVERRIDES = {
     "tenant_name": "Tenant display name",
     "premises_address": "Premises address",
     "room_no": "Room number",
+    "carplate": "Carplate",
     "agreement_type": "Agreement type",
     "l_company": "Landlord company",
     "l_co_no": "Landlord company number",
@@ -268,6 +269,11 @@ _NATIVE_FIELD_ALIASES = {
     "room": "room_no",
     "room_code": "room_no",
     "room_number": "room_no",
+    "car_plate": "carplate",
+    "car_plate_no": "carplate",
+    "carplate_no": "carplate",
+    "plate_no": "carplate",
+    "vehicle_no": "carplate",
     "premises": "premises_address",
     "property_address": "premises_address",
     "demised_premise": "premises_address",

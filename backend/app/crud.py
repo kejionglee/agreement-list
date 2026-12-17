@@ -92,6 +92,7 @@ _TEXT_COLS = [
     models.Agreement.demised_block_building,
     models.Agreement.demised_unit_level,
     models.Agreement.room_no,
+    models.Agreement.carplate,
     models.Agreement.demised_street,
     models.Agreement.demised_city,
     models.Agreement.demised_state,

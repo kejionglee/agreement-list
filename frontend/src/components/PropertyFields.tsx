@@ -87,7 +87,7 @@ export function PropertyFields({ form, onChange, roomOptions, onRoomOptionsChang
           />
           <span id="property-address-help" className="property-help">This address is saved as the demised premises.</span>
         </label>
-        {(["demised_type", "demised_block_building", "demised_unit_level", "room_no", "demised_street", "demised_city", "demised_state", "demised_postcode"] as const).map((key) => (
+        {(["demised_type", "demised_block_building", "demised_unit_level", "room_no", "carplate", "demised_street", "demised_city", "demised_state", "demised_postcode"] as const).map((key) => (
           key === "room_no" ? (
             <div key={key} className="room-field-wrap">
               <div className="room-label-row">

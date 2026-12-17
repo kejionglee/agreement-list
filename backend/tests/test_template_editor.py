@@ -271,6 +271,7 @@ class TemplateEditorTests(unittest.TestCase):
         agreement = models.Agreement(
             id=7,
             room_no='PIII-3A',
+            carplate='PNG 1234',
             start_date=date(2026, 1, 1),
             end_date=date(2027, 12, 31),
             tenant_rental=Decimal('300'),
@@ -283,6 +284,8 @@ class TemplateEditorTests(unittest.TestCase):
         )
         values = doc.agreement_merge_values(agreement)
         self.assertEqual(values['room_no'], 'PIII-3A')
+        self.assertEqual(values['carplate'], 'PNG 1234')
+        self.assertEqual(values['car_plate'], 'PNG 1234')
         self.assertEqual(values['tenant_rental_words'], 'Three Hundred')
         self.assertEqual(values['tenant_deposit_words'], 'One Thousand Five Hundred And Cents Fifty')
         self.assertEqual(values['tenant_utilities_deposit_words'], 'Three Hundred')

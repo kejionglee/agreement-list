@@ -51,7 +51,7 @@ const ALL_COLUMNS = [
   "tenant_rental", "tenant_deposit", "tenant_utilities_deposit", "tenant_key_deposit",
   "tenant_agent_fee", "tenant_stamping_fee", "tenant_job", "tenant_employer", "tenant_booking_fee",
   "tenant_outstanding", "pba", "meter", "tenant_bank", "tenant_b_no",
-  "demised_premises", "demised_type", "demised_block_building", "demised_unit_level", "room_no",
+  "demised_premises", "demised_type", "demised_block_building", "demised_unit_level", "room_no", "carplate",
   "demised_street", "demised_city", "demised_state", "demised_postcode",
   "start_date", "end_date", "authorised_name", "authorised_ic", "authorised_add",
   "relationship", "seller_closed_amount", "seller_pct", "seller_adjustment", "buyer_closed_amount", "buyer_pct", "buyer_adjustment",

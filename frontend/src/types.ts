@@ -38,6 +38,7 @@ export interface Agreement {
   demised_block_building: string | null;
   demised_unit_level: string | null;
   room_no: string | null;
+  carplate: string | null;
   demised_street: string | null;
   demised_city: string | null;
   demised_state: string | null;
@@ -202,6 +203,7 @@ export const COLUMN_LABELS: Record<string, string> = {
   demised_block_building: "Block / Building",
   demised_unit_level: "Unit / Level / Lot",
   room_no: "Room Number",
+  carplate: "Carplate",
   demised_street: "Street",
   demised_city: "City",
   demised_state: "State",
@@ -279,7 +281,7 @@ export interface ColumnGroup {
 export const FORM_GROUPS: ColumnGroup[] = [
   {
     label: "Demised Premises",
-    cols: ["demised_type", "demised_block_building", "demised_unit_level", "room_no",
+    cols: ["demised_type", "demised_block_building", "demised_unit_level", "room_no", "carplate",
            "demised_street", "demised_city", "demised_state", "demised_postcode",
            "demised_premises"],
   },

@@ -18,7 +18,7 @@ _STRING_MAX_LENGTHS = {
     "tenant_emergency_name": 255, "tenant_emergency_relationship": 100,
     "tenant_race": 100, "tenant_nationality": 100, "tenant_job": 255, "tenant_employer": 255,
     "demised_type": 50, "demised_block_building": 255,
-    "demised_unit_level": 100, "room_no": 100, "demised_street": 255, "demised_city": 100,
+    "demised_unit_level": 100, "room_no": 100, "carplate": 100, "demised_street": 255, "demised_city": 100,
     "demised_state": 100, "demised_postcode": 20, "authorised_name": 255,
     "authorised_ic": 50, "relationship": 100, "rent_or_sale": 50,
     "listed": 50, "bank": 255, "account_no": 100, "owner_phone": 50,
@@ -173,6 +173,7 @@ class AgreementBase(BaseModel):
     demised_block_building: Optional[str] = None
     demised_unit_level: Optional[str] = None
     room_no: Optional[str] = None
+    carplate: Optional[str] = None
     demised_street: Optional[str] = None
     demised_city: Optional[str] = None
     demised_state: Optional[str] = None
