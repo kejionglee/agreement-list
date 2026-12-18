@@ -156,7 +156,7 @@ export function PropertyFields({ form, onChange, roomOptions, onRoomOptionsChang
               {key === "demised_type" ? (
                 <select value={form[key] ?? ""} onChange={(event) => onChange(key, event.target.value || null)}>
                   <option value="">Select...</option>
-                  {["Shop", "Office", "Unit", "Land", "Warehouse", "Other"].map((type) => <option key={type}>{type}</option>)}
+                  {["Shop", "Office", "Shared Office", "Room", "Unit", "Land", "Warehouse", "Other"].map((type) => <option key={type}>{type}</option>)}
                 </select>
               ) : (
                 <input type="text" value={form[key] ?? ""} onChange={(event) => onChange(key, event.target.value || null)} />
